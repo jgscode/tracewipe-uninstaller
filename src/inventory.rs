@@ -1,7 +1,9 @@
 //! Lista programas clássicos (chaves Uninstall) e apps da Store.
+use crate::media::{self, icon_location, local_path};
 use crate::sys;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 use winreg::RegKey;
 use winreg::enums::*;
 
@@ -78,14 +80,15 @@ pub fn views() -> [(Hive, bool); 3] {
     [(Hive::Hklm, false), (Hive::Hklm, true), (Hive::Hkcu, false)]
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub enum Source {
+    #[default]
     Win32,
     Msi,
     Store,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Default, Serialize)]
 pub struct App {
     pub id: String,
     pub name: String,
@@ -99,6 +102,18 @@ pub struct App {
     /// Nome completo e família do pacote (Store).
     pub package: String,
     pub family: String,
+    /// `DisplayIcon` ou logotipo do pacote.
+    pub icon: String,
+    /// Tamanho declarado pelo instalador.
+    pub size_kb: Option<u64>,
+    /// "32 bits", "64 bits", "ARM64" ou vazio quando não se sabe.
+    pub platform: String,
+    pub website: String,
+    pub comment: String,
+    /// AAAA-MM-DD.
+    pub install_date: String,
+    /// A data foi deduzida (última alteração da chave ou criação da pasta).
+    pub date_estimated: bool,
 }
 
 impl App {
@@ -108,6 +123,114 @@ impl App {
             None => store_apps().is_ok_and(|apps| apps.iter().any(|a| a.id == self.id)),
         }
     }
+}
+
+/// Campos pelos quais se pode buscar.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Field {
+    All,
+    Name,
+    Publisher,
+    Version,
+    Platform,
+    Date,
+    Website,
+    Comment,
+}
+
+impl Field {
+    pub const ALL: [Field; 8] = [
+        Field::All,
+        Field::Name,
+        Field::Publisher,
+        Field::Version,
+        Field::Platform,
+        Field::Date,
+        Field::Website,
+        Field::Comment,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Field::All => "Todos os campos",
+            Field::Name => "Nome",
+            Field::Publisher => "Empresa",
+            Field::Version => "Versão",
+            Field::Platform => "Plataforma",
+            Field::Date => "Data de instalação",
+            Field::Website => "Site",
+            Field::Comment => "Comentário",
+        }
+    }
+}
+
+impl App {
+    /// Data como se lê aqui: DD/MM/AAAA.
+    pub fn date_br(&self) -> String {
+        match self.install_date.split('-').collect::<Vec<_>>()[..] {
+            [y, m, d] => format!("{d}/{m}/{y}"),
+            _ => String::new(),
+        }
+    }
+
+    pub fn matches(&self, field: Field, query: &str) -> bool {
+        let query = query.trim().to_lowercase();
+        if query.is_empty() {
+            return true;
+        }
+        let has = |text: &str| text.to_lowercase().contains(&query);
+        match field {
+            Field::All => Field::ALL[1..].iter().any(|f| self.matches(*f, &query)),
+            Field::Name => has(&self.name),
+            Field::Publisher => has(&self.publisher),
+            Field::Version => has(&self.version),
+            Field::Platform => has(&self.platform),
+            Field::Date => has(&self.date_br()),
+            Field::Website => has(&self.website),
+            Field::Comment => has(&self.comment),
+        }
+    }
+}
+
+fn parse_date(text: &str) -> Option<String> {
+    let t = text.trim();
+    if t.len() != 8 || !t.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let (y, m, d): (u16, u8, u8) = (t[..4].parse().ok()?, t[4..6].parse().ok()?, t[6..].parse().ok()?);
+    ((1990..=2100).contains(&y) && (1..=12).contains(&m) && (1..=31).contains(&d))
+        .then(|| format!("{y:04}-{m:02}-{d:02}"))
+}
+
+/// Data civil (UTC) de um instante, pelo algoritmo de Howard Hinnant.
+fn date_of(time: SystemTime) -> Option<String> {
+    let z = i64::try_from(time.duration_since(UNIX_EPOCH).ok()?.as_secs() / 86_400).ok()? + 719_468;
+    let era = z / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    Some(format!("{y:04}-{m:02}-{d:02}"))
+}
+
+/// Executável principal: o do ícone ou o que tem o nome do programa. Desinstaladores não
+/// contam, porque muitos são de 32 bits mesmo em programas de 64.
+fn main_exe(name: &str, icon: &str, location: Option<&Path>) -> Option<PathBuf> {
+    let usable = |p: &Path| {
+        let file = p.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+        file.ends_with(".exe") && !file.contains("unins") && !file.contains("setup")
+    };
+    if let Some((path, _)) = icon_location(icon).filter(|(p, _)| usable(p) && p.is_file()) {
+        return Some(path);
+    }
+    let dir = local_path(&location?.to_string_lossy())?;
+    let wanted = crate::scan::simplify(name);
+    crate::scan::children(&dir).into_iter().find(|p| {
+        usable(p) && crate::scan::simplify(&p.file_stem().unwrap_or_default().to_string_lossy()) == wanted
+    })
 }
 
 fn unquote(s: &str) -> &str {
@@ -131,13 +254,43 @@ pub fn classic_apps() -> Vec<App> {
             let msi = k.get_value::<u32, _>("WindowsInstaller").unwrap_or(0) == 1;
             let location = get("InstallLocation");
             let id = format!("{key}");
+            let location = Some(unquote(&location)).filter(|s| !s.is_empty()).map(PathBuf::from);
+            let icon = get("DisplayIcon");
+            let platform = main_exe(&display, &icon, location.as_deref())
+                .and_then(|exe| media::pe_platform(&exe))
+                // Só a visão do registro: é um indício, marcado com "~".
+                .unwrap_or(match (hive, wow32) {
+                    (Hive::Hklm, true) => "~32 bits",
+                    (Hive::Hklm, false) => "~64 bits",
+                    (Hive::Hkcu, _) => "",
+                });
+            let declared = parse_date(&get("InstallDate"));
+            let date_estimated = declared.is_none();
+            let install_date = declared
+                .or_else(|| {
+                    let t = k.query_info().ok()?.get_last_write_time_system();
+                    parse_date(&format!("{:04}{:02}{:02}", t.wYear, t.wMonth, t.wDay))
+                })
+                .unwrap_or_default();
+            let website = ["URLInfoAbout", "HelpLink", "URLUpdateInfo"]
+                .iter()
+                .map(|v| get(v))
+                .find(|v| !v.trim().is_empty())
+                .unwrap_or_default();
             apps.push(App {
                 id,
                 name: display.trim().to_string(),
                 publisher: get("Publisher"),
                 version: get("DisplayVersion"),
                 source: if msi { Source::Msi } else { Source::Win32 },
-                location: Some(unquote(&location)).filter(|s| !s.is_empty()).map(PathBuf::from),
+                location,
+                icon,
+                size_kb: k.get_value::<u32, _>("EstimatedSize").ok().filter(|&s| s > 0).map(u64::from),
+                platform: platform.into(),
+                website: website.trim().into(),
+                comment: get("Comments").trim().into(),
+                install_date,
+                date_estimated,
                 uninstall_command: get("UninstallString"),
                 key: Some(key),
                 package: String::new(),
@@ -157,29 +310,87 @@ struct Appx {
     publisher: Option<String>,
     version: String,
     install_location: Option<String>,
+    architecture: Option<String>,
+    /// Nome que aparece no menu Iniciar.
+    start_name: Option<String>,
+}
+
+/// Conteúdo do primeiro `<tag>` do manifesto, ignorando referências `ms-resource:`.
+fn xml_text(xml: &str, tag: &str) -> Option<String> {
+    let start = xml.find(&format!("<{tag}>"))? + tag.len() + 2;
+    let end = start + xml[start..].find("</")?;
+    let text = xml[start..end].trim().replace("&amp;", "&");
+    (!text.is_empty() && !text.starts_with("ms-resource:")).then_some(text)
+}
+
+/// O manifesto cita `Logo.png`, mas em disco costuma haver só `Logo.scale-200.png`.
+fn logo_file(dir: &Path, relative: &str) -> Option<PathBuf> {
+    let declared = dir.join(relative);
+    if declared.is_file() {
+        return Some(declared);
+    }
+    let stem = format!("{}.", declared.file_stem()?.to_string_lossy().to_lowercase());
+    let mut variants: Vec<PathBuf> = crate::scan::children(declared.parent()?)
+        .into_iter()
+        .filter(|p| {
+            let file = p.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+            file.starts_with(&stem) && file.ends_with(".png") && !file.contains("contrast")
+        })
+        .collect();
+    variants.sort();
+    variants.into_iter().next()
+}
+
+fn store_app(a: Appx) -> App {
+    let location = a.install_location.map(PathBuf::from);
+    let manifest = location
+        .as_ref()
+        .and_then(|l| std::fs::read_to_string(l.join("AppxManifest.xml")).ok())
+        .unwrap_or_default();
+    let icon = location
+        .as_deref()
+        .zip(xml_text(&manifest, "Logo"))
+        .and_then(|(dir, logo)| logo_file(dir, &logo))
+        .map(|p| p.display().to_string())
+        .unwrap_or_default();
+    let certificate = a.publisher.unwrap_or_default();
+    let common_name = certificate.split(',').next().unwrap_or("").trim_start_matches("CN=");
+    let platform = match a.architecture.as_deref() {
+        Some("X86") => "32 bits",
+        Some("X64") => "64 bits",
+        Some("Arm64") => "ARM64",
+        _ => "",
+    };
+    App {
+        id: format!("store:{}", a.package_full_name),
+        name: a.start_name.or_else(|| xml_text(&manifest, "DisplayName")).unwrap_or(a.name),
+        publisher: xml_text(&manifest, "PublisherDisplayName").unwrap_or_else(|| common_name.to_string()),
+        version: a.version,
+        source: Source::Store,
+        install_date: location
+            .as_ref()
+            .and_then(|l| date_of(l.metadata().ok()?.created().ok()?))
+            .unwrap_or_default(),
+        date_estimated: true,
+        comment: xml_text(&manifest, "Description").unwrap_or_default(),
+        platform: platform.into(),
+        icon,
+        location,
+        package: a.package_full_name,
+        family: a.package_family_name,
+        ..App::default()
+    }
 }
 
 pub fn store_apps() -> Result<Vec<App>, String> {
     let json = sys::powershell(
-        "ConvertTo-Json -Compress @(Get-AppxPackage | Where-Object { -not $_.IsFramework -and -not $_.NonRemovable \
-         -and $_.SignatureKind -ne 'System' } | Select-Object Name,PackageFullName,PackageFamilyName,Publisher,Version,InstallLocation)",
+        "$start=@{};Get-StartApps | ForEach-Object { $start[($_.AppID -split '!')[0]]=$_.Name };\
+         ConvertTo-Json -Compress @(Get-AppxPackage | Where-Object { -not $_.IsFramework -and -not $_.NonRemovable \
+         -and $_.SignatureKind -ne 'System' } | Select-Object Name,PackageFullName,PackageFamilyName,Publisher,Version,InstallLocation,\
+         @{n='Architecture';e={[string]$_.Architecture}},@{n='StartName';e={$start[$_.PackageFamilyName]}})",
     )?;
     let list: Vec<Appx> = serde_json::from_str(json.trim()).map_err(|e| e.to_string())?;
-    Ok(list
-        .into_iter()
-        .map(|a| App {
-            id: format!("store:{}", a.package_full_name),
-            name: a.name,
-            publisher: a.publisher.unwrap_or_default(),
-            version: a.version,
-            source: Source::Store,
-            location: a.install_location.map(PathBuf::from),
-            uninstall_command: String::new(),
-            key: None,
-            package: a.package_full_name,
-            family: a.package_family_name,
-        })
-        .collect())
+    Ok(list.into_iter().map(store_app).collect())
 }
 
 /// Todos os apps, em ordem alfabética, e o aviso caso a Store não possa ser consultada.
@@ -194,4 +405,33 @@ pub fn all_apps() -> (Vec<App>, Option<String>) {
     };
     apps.sort_by_key(|a| a.name.to_lowercase());
     (apps, warning)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_dates() {
+        assert_eq!(parse_date("20261222").as_deref(), Some("2026-12-22"));
+        assert!(parse_date("22/12/2026").is_none());
+        assert!(parse_date("20261399").is_none());
+        let day = std::time::Duration::from_secs(86_400);
+        assert_eq!(date_of(UNIX_EPOCH).as_deref(), Some("1970-01-01"));
+        assert_eq!(date_of(UNIX_EPOCH + day * 11_016).as_deref(), Some("2000-02-29"));
+    }
+
+    #[test]
+    fn searches_by_field() {
+        let app = App {
+            name: "Editor".into(),
+            publisher: "Empresa".into(),
+            install_date: "2026-12-22".into(),
+            ..App::default()
+        };
+        assert!(app.matches(Field::All, "empre"));
+        assert!(app.matches(Field::Date, "22/12"));
+        assert!(!app.matches(Field::Name, "empresa"));
+        assert!(app.matches(Field::Name, "  "));
+    }
 }

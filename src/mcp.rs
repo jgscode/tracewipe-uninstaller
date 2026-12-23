@@ -35,7 +35,7 @@ fn tools() -> Value {
     json!([
         tool("list_apps", "Lista programas instalados (clássicos e Store).", json!({ "filter": text }), &[]),
         tool("find_blockers", "O que pode impedir a desinstalação, com sugestões.", json!({ "app_id": id }), &["app_id"]),
-        tool("scan_leftovers", "Procura resíduos e devolve um plano. Para um programa ainda instalado exige forced=true (remoção forçada).",
+        tool("scan_leftovers", "Procura resíduos. Sem forced é uma prévia somente leitura, sem plan_id. forced=true (remoção forçada, desinstalador quebrado) devolve um plano removível.",
              json!({ "app_id": id, "forced": { "type": "boolean" } }), &["app_id"]),
         tool("uninstall_app", "Executa o desinstalador oficial (irreversível; pode abrir janelas que o usuário precisa responder) e varre os resíduos. Apps da Store perdem os dados locais: exigem accept_data_loss=true.",
              json!({ "app_id": id, "accept_data_loss": { "type": "boolean" } }), &["app_id"]),
@@ -49,6 +49,17 @@ fn tools() -> Value {
         tool("monitor_start", "Fotografa o sistema antes de uma instalação.", json!({}), &[]),
         tool("monitor_finish", "Compara depois da instalação e grava o que foi criado.", json!({ "name": text }), &["name"]),
     ])
+}
+
+fn describe(items: &[Residue]) -> Vec<Value> {
+    items
+        .iter()
+        .enumerate()
+        .map(|(i, r)| {
+            json!({ "item_id": i, "target": r.target.to_string(), "evidence": r.evidence,
+                    "confidence": r.confidence, "user_data": r.user_data, "recommended": r.preselected() })
+        })
+        .collect()
 }
 
 /// O app pedido e todos os outros (que a proteção não deixa tocar).
@@ -72,14 +83,7 @@ impl Server {
         monitor::merge(&self.root, &app, others, &mut items);
         self.next += 1;
         let plan = format!("plano-{}", self.next);
-        let listed: Vec<Value> = items
-            .iter()
-            .enumerate()
-            .map(|(i, r)| {
-                json!({ "item_id": i, "target": r.target.to_string(), "evidence": r.evidence,
-                        "confidence": r.confidence, "user_data": r.user_data, "recommended": r.preselected() })
-            })
-            .collect();
+        let listed = describe(&items);
         self.plans.insert(plan.clone(), (app, items));
         json!({ "plan_id": plan, "items": listed })
     }
@@ -124,7 +128,9 @@ impl Server {
             "scan_leftovers" => {
                 let (app, others) = split(str_arg(args, "app_id")?)?;
                 if !args["forced"].as_bool().unwrap_or(false) {
-                    return Err("o programa está instalado; use uninstall_app, ou forced=true se o desinstalador não funcionar".into());
+                    // Prévia: nenhum plano fica registrado, então nada daqui pode ser removido.
+                    let items = scan::scan(&app, &others);
+                    return Ok(json!({ "preview": true, "items": describe(&items) }));
                 }
                 if app.source == Source::Store {
                     return Err("remoção forçada não se aplica a apps da Store".into());
@@ -171,7 +177,7 @@ impl Server {
                 Ok(json!({ "result": "monitorando; instale o programa e chame monitor_finish" }))
             }
             "monitor_finish" => {
-                let created = monitor::finish(&self.root, str_arg(args, "name")?)?;
+                let (_, created) = monitor::finish(&self.root, str_arg(args, "name")?)?;
                 Ok(json!({ "created": created.iter().map(ToString::to_string).collect::<Vec<_>>() }))
             }
             _ => Err(format!("ferramenta desconhecida: {name}")),

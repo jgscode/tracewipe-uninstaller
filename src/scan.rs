@@ -74,8 +74,8 @@ pub fn location(app: &App, others: &[App]) -> Option<(PathBuf, Confidence)> {
         return Some((p.to_path_buf(), Confidence::High));
     }
     let icon = app.key.as_ref()?.string("DisplayIcon");
-    let exe = crate::uninstall::split_command(icon.split(",").next()?)?.0;
-    let dir = Path::new(&exe).parent()?;
+    let exe = crate::media::icon_location(&icon)?.0;
+    let dir = exe.parent()?;
     safe(dir).then(|| (dir.to_path_buf(), Confidence::Medium))
 }
 
@@ -405,6 +405,7 @@ mod tests {
             key: Some(key.clone()),
             package: String::new(),
             family: String::new(),
+            ..App::default()
         };
         let items = scan(&app, &[]);
         run.open(KEY_SET_VALUE).unwrap().delete_value(&value).unwrap();

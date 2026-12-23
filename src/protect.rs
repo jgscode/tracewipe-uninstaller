@@ -190,6 +190,7 @@ mod tests {
             key: None,
             package: String::new(),
             family: String::new(),
+            ..App::default()
         }
     }
 

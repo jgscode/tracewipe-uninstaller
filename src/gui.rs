@@ -1,12 +1,14 @@
 //! Janela do LimpaTotal. Tudo que demora roda em outra thread e devolve uma atualização de estado.
 use eframe::egui;
 use limpatotal::blockers::{self, Action, Blocker};
-use limpatotal::inventory::{self, App, Source};
+use egui_extras::{Column, TableBuilder};
+use limpatotal::inventory::{self, App, Field, Source};
 use limpatotal::remove::{self, Backup};
 use limpatotal::scan::{self, Confidence, Residue};
-use limpatotal::{monitor, sys, uninstall};
+use limpatotal::{media, monitor, protect, shell, sys, uninstall};
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 type Update = Box<dyn FnOnce(&mut Gui, &egui::Context) + Send>;
 
@@ -16,6 +18,65 @@ enum Tab {
     Leftovers,
     Backups,
     Monitor,
+}
+
+/// Ícone ou tamanho calculado em segundo plano.
+enum Media {
+    Icon(String, media::Icon),
+    Size(String, u64),
+}
+
+/// `Ok(Some)` = concluído sozinho; `Ok(None)` = nada a informar.
+type MonitorResult = Result<Option<(String, usize)>, String>;
+
+struct Leftovers {
+    app: App,
+    items: Vec<(Residue, bool)>,
+    /// Varredura antes de desinstalar: somente leitura.
+    preview: bool,
+}
+
+/// Ícones primeiro, que são rápidos; depois o tamanho de quem não o declara.
+fn load_media(apps: Vec<App>, send: impl Fn(Media) -> bool) {
+    for app in &apps {
+        let found = media::icon_location(&app.icon)
+            .and_then(|(path, index)| media::load_icon(&path, index))
+            .or_else(|| {
+                let dir = app.location.as_deref()?;
+                let exe = scan::children(dir).into_iter().find(|p| {
+                    let name = p.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+                    name.ends_with(".exe") && !name.contains("unins")
+                })?;
+                media::load_icon(&exe, 0)
+            });
+        if let Some(icon) = found
+            && !send(Media::Icon(app.id.clone(), icon))
+        {
+            return;
+        }
+    }
+    for app in apps.into_iter().filter(|a| a.size_kb.is_none()) {
+        let Some(dir) = &app.location else { continue };
+        // Nunca soma uma pasta genérica, como a raiz de Arquivos de Programas.
+        let measurable = app.source == Source::Store || protect::check_path(dir, &[]).is_ok();
+        if measurable && dir.is_dir() && !send(Media::Size(app.id, media::dir_size_kb(dir))) {
+            return;
+        }
+    }
+}
+
+fn size_text(kb: u64) -> String {
+    match kb {
+        k if k >= 1 << 20 => format!("{:.1} GB", k as f64 / f64::from(1 << 20)),
+        k if k >= 1 << 10 => format!("{:.1} MB", k as f64 / 1024.0),
+        k => format!("{k} KB"),
+    }
+}
+
+/// O endereço vem do registro: só http(s), aberto pelo Explorer para não herdar a elevação.
+fn web_url(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    (lower.starts_with("https://") || lower.starts_with("http://")) && !url.contains(['"', ' '])
 }
 
 #[derive(Clone)]
@@ -33,14 +94,18 @@ pub struct Gui {
     tab: Tab,
     apps: Vec<App>,
     filter: String,
+    field: Field,
+    icons: HashMap<String, egui::TextureHandle>,
+    sizes: HashMap<String, u64>,
+    media: Option<Receiver<Media>>,
     selected: Option<String>,
     blockers: Vec<Blocker>,
-    /// Programa varrido e seus resíduos, com a marcação de cada um.
-    leftovers: Option<(App, Vec<(Residue, bool)>)>,
+    leftovers: Option<Leftovers>,
     backup: Backup,
     backups: Vec<(String, String, usize)>,
-    installer: String,
     monitor_name: String,
+    /// Instalador em execução (ou seletor de arquivo aberto).
+    monitor_job: Option<Receiver<MonitorResult>>,
     confirm: Option<(String, Pending)>,
     log: Vec<String>,
     busy: Option<(String, Receiver<Update>)>,
@@ -48,26 +113,124 @@ pub struct Gui {
 }
 
 impl Gui {
-    pub fn new(ctx: &egui::Context, resume: bool) -> Self {
+    pub fn new(ctx: &egui::Context, resume: bool, installer: Option<PathBuf>) -> Self {
         let mut gui = Gui {
             root: sys::data_dir(),
             tab: Tab::Apps,
             apps: Vec::new(),
             filter: String::new(),
+            field: Field::All,
+            icons: HashMap::new(),
+            sizes: HashMap::new(),
+            media: None,
             selected: None,
             blockers: Vec::new(),
             leftovers: None,
             backup: Backup::Quarantine,
             backups: Vec::new(),
-            installer: String::new(),
             monitor_name: String::new(),
+            monitor_job: None,
             confirm: None,
             log: Vec::new(),
             busy: None,
             resume: resume.then(sys::take_pending).flatten(),
         };
         gui.reload(ctx);
+        if let Some(path) = installer {
+            gui.tab = Tab::Monitor;
+            gui.monitor_installer(ctx, Some(path));
+        }
         gui
+    }
+
+    /// `None` abre o seletor de arquivo. Tudo fora da thread da janela.
+    fn monitor_installer(&mut self, ctx: &egui::Context, installer: Option<PathBuf>) {
+        let Ok(root) = self.root.clone() else { return };
+        let (tx, rx) = channel();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let chosen = installer.or_else(|| {
+                rfd::FileDialog::new()
+                    .set_title("Escolha o instalador a monitorar")
+                    .add_filter("Instaladores", &["exe", "msi"])
+                    .pick_file()
+            });
+            let result = chosen.map_or(Ok(None), |path| monitor::run_installer(&root, &path));
+            let _ = tx.send(result);
+            ctx.request_repaint();
+        });
+        self.monitor_job = Some(rx);
+    }
+
+    fn start_media(&mut self, ctx: &egui::Context) {
+        let apps: Vec<App> = self.apps.clone();
+        let (tx, rx) = channel();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            load_media(apps, |media| {
+                let delivered = tx.send(media).is_ok();
+                ctx.request_repaint_after(std::time::Duration::from_millis(100));
+                delivered
+            })
+        });
+        self.media = Some(rx);
+    }
+
+    fn poll_background(&mut self, ctx: &egui::Context) {
+        if let Some(rx) = &self.media {
+            loop {
+                match rx.try_recv() {
+                    Ok(Media::Icon(id, icon)) => {
+                        let image = egui::ColorImage::from_rgba_unmultiplied([icon.width, icon.height], &icon.rgba);
+                        let texture = ctx.load_texture(&id, image, egui::TextureOptions::LINEAR);
+                        self.icons.insert(id, texture);
+                    }
+                    Ok(Media::Size(id, kb)) => {
+                        self.sizes.insert(id, kb);
+                    }
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        self.media = None;
+                        break;
+                    }
+                }
+            }
+        }
+        if let Some(rx) = &self.monitor_job {
+            match rx.try_recv() {
+                Ok(result) => {
+                    self.monitor_job = None;
+                    match result {
+                        Ok(Some((name, count))) => {
+                            self.log.push(format!("{name}: instalação registrada, {count} itens criados."));
+                            if self.busy.is_none() {
+                                self.reload(ctx);
+                            }
+                        }
+                        Ok(None) => {}
+                        Err(e) => self.log.push(format!("Falha: {e}")),
+                    }
+                }
+                Err(TryRecvError::Disconnected) => self.monitor_job = None,
+                Err(TryRecvError::Empty) => {}
+            }
+        }
+    }
+
+    /// Tamanho em texto; "~" quando foi medido na pasta, e não declarado.
+    fn size_of(&self, app: &App) -> String {
+        match app.size_kb {
+            Some(kb) => size_text(kb),
+            None => self.sizes.get(&app.id).map(|kb| format!("~{}", size_text(*kb))).unwrap_or_default(),
+        }
+    }
+
+    fn confirm_uninstall(&mut self, app: App) {
+        let mut text = format!("Executar o desinstalador de \"{}\"? Isso não pode ser desfeito.", app.name);
+        if app.source == Source::Store {
+            text.push_str(" Os dados locais deste app da Store serão apagados e a quarentena não os recupera.");
+        }
+        self.confirm = Some((text, Pending::Uninstall(app)));
     }
 
     fn work(&mut self, ctx: &egui::Context, label: &str, job: impl FnOnce() -> Update + Send + 'static) {
@@ -83,9 +246,11 @@ impl Gui {
     fn reload(&mut self, ctx: &egui::Context) {
         self.work(ctx, "Listando programas…", || {
             let (apps, warning) = inventory::all_apps();
-            Box::new(move |gui, _| {
+            Box::new(move |gui, ctx| {
+                let gui_ctx = ctx.clone();
                 gui.apps = apps;
                 gui.log.extend(warning);
+                gui.start_media(&gui_ctx);
                 if let Some(id) = gui.resume.take() {
                     if gui.apps.iter().any(|a| a.id == id) {
                         gui.selected = Some(id);
@@ -106,9 +271,9 @@ impl Gui {
         self.apps.iter().find(|a| Some(&a.id) == self.selected.as_ref()).cloned()
     }
 
-    fn show_leftovers(&mut self, app: App, items: Vec<Residue>) {
+    fn show_leftovers(&mut self, app: App, items: Vec<Residue>, preview: bool) {
         let items = items.into_iter().map(|r| (r.clone(), r.preselected())).collect();
-        self.leftovers = Some((app, items));
+        self.leftovers = Some(Leftovers { app, items, preview });
         self.tab = Tab::Leftovers;
     }
 
@@ -156,7 +321,7 @@ impl Gui {
                 }
                 gui.blockers = blocked;
                 if let Some(items) = items {
-                    gui.show_leftovers(app, items);
+                    gui.show_leftovers(app, items, false);
                     if run_uninstaller {
                         gui.reload(ctx);
                     }
@@ -165,8 +330,20 @@ impl Gui {
         });
     }
 
+    fn preview(&mut self, ctx: &egui::Context, app: App) {
+        let others = self.others(&app);
+        let root = self.root.clone().ok();
+        self.work(ctx, "Procurando resíduos…", move || {
+            let mut items = scan::scan(&app, &others);
+            if let Some(root) = &root {
+                monitor::merge(root, &app, &others, &mut items);
+            }
+            Box::new(move |gui, _| gui.show_leftovers(app, items, true))
+        });
+    }
+
     fn remove_selected(&mut self, ctx: &egui::Context) {
-        let (Some((app, items)), Ok(root)) = (&self.leftovers, &self.root) else { return };
+        let (Some(Leftovers { app, items, preview: false }), Ok(root)) = (&self.leftovers, &self.root) else { return };
         let targets: Vec<_> = items.iter().filter(|i| i.1).map(|i| i.0.target.clone()).collect();
         let (app, others, mode, root) = (app.clone(), self.others(app), self.backup, root.clone());
         self.work(ctx, "Removendo…", move || {
@@ -227,8 +404,17 @@ impl Gui {
     fn apps_tab(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         ui.horizontal(|ui| {
-            let label = ui.label("Buscar:");
-            ui.text_edit_singleline(&mut self.filter).labelled_by(label.id);
+            let by = ui.label("Buscar por:");
+            egui::ComboBox::from_id_salt("campo")
+                .selected_text(self.field.label())
+                .show_ui(ui, |ui| {
+                    for field in Field::ALL {
+                        ui.selectable_value(&mut self.field, field, field.label());
+                    }
+                })
+                .response
+                .labelled_by(by.id);
+            ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text("texto a procurar"));
             if ui.button("Atualizar").clicked() {
                 self.reload(&ctx);
             }
@@ -236,18 +422,48 @@ impl Gui {
 
         if let Some(app) = self.selected_app() {
             ui.group(|ui| {
-                ui.strong(&app.name);
-                ui.label(format!("{} · {} · {:?}", app.publisher, app.version, app.source));
+                ui.horizontal(|ui| {
+                    if let Some(icon) = self.icons.get(&app.id) {
+                        ui.add(egui::Image::new(icon).fit_to_exact_size(egui::vec2(32.0, 32.0)));
+                    }
+                    ui.heading(&app.name);
+                });
+                let estimated = if app.date_estimated && !app.install_date.is_empty() { " (estimada)" } else { "" };
+                let or_dash = |s: String| if s.is_empty() { "—".to_string() } else { s };
+                ui.label(format!(
+                    "Empresa: {} · Versão: {} · Tamanho: {} · Plataforma: {} · Instalado em: {}{estimated} · Tipo: {:?}",
+                    or_dash(app.publisher.clone()),
+                    or_dash(app.version.clone()),
+                    or_dash(self.size_of(&app)),
+                    or_dash(app.platform.clone()),
+                    or_dash(app.date_br()),
+                    app.source
+                ));
+                if !app.website.is_empty() {
+                    ui.horizontal(|ui| {
+                        ui.label("Site:");
+                        if !web_url(&app.website) {
+                            ui.label(&app.website);
+                        } else if ui.link(&app.website).clicked() {
+                            let mut explorer = std::process::Command::new(sys::windir().join("explorer.exe"));
+                            if let Err(e) = explorer.arg(&app.website).spawn() {
+                                self.log.push(format!("Não abriu o site: {e}"));
+                            }
+                        }
+                    });
+                }
+                if !app.comment.is_empty() {
+                    ui.label(format!("Comentário: {}", app.comment));
+                }
                 if let Some(loc) = &app.location {
-                    ui.label(loc.display().to_string());
+                    ui.label(format!("Pasta: {}", loc.display()));
                 }
                 ui.horizontal_wrapped(|ui| {
                     if ui.button("Desinstalar").clicked() {
-                        let mut text = format!("Executar o desinstalador de \"{}\"? Isso não pode ser desfeito.", app.name);
-                        if app.source == Source::Store {
-                            text.push_str(" Os dados locais deste app da Store serão apagados e a quarentena não os recupera.");
-                        }
-                        self.confirm = Some((text, Pending::Uninstall(app.clone())));
+                        self.confirm_uninstall(app.clone());
+                    }
+                    if ui.button("Ver resíduos (sem remover)").clicked() {
+                        self.preview(&ctx, app.clone());
                     }
                     if app.source != Source::Store && ui.button("Remoção forçada").clicked() {
                         let text = format!(
@@ -289,30 +505,107 @@ impl Gui {
             });
         }
 
-        let filter = self.filter.to_lowercase();
-        let shown: Vec<(String, String)> = self
-            .apps
-            .iter()
-            .filter(|a| a.name.to_lowercase().contains(&filter) || a.publisher.to_lowercase().contains(&filter))
-            .map(|a| {
-                let version = if a.version.is_empty() { String::new() } else { format!("  —  {}", a.version) };
-                (a.id.clone(), format!("{}{version}", a.name))
-            })
-            .collect();
+        self.table(ui);
+    }
+
+    fn table(&mut self, ui: &mut egui::Ui) {
+        let shown: Vec<&App> = self.apps.iter().filter(|a| a.matches(self.field, &self.filter)).collect();
         ui.label(format!("{} programas", shown.len()));
-        let height = ui.spacing().interact_size.y;
-        egui::ScrollArea::vertical().auto_shrink(false).show_rows(ui, height, shown.len(), |ui, rows| {
-            for (id, text) in &shown[rows] {
-                if ui.selectable_label(self.selected.as_ref() == Some(id), text).clicked() {
-                    self.selected = Some(id.clone());
-                    self.blockers.clear();
-                }
+        let mut clicked = None;
+        egui::ScrollArea::horizontal().auto_shrink(false).show(ui, |ui| {
+            let height = ui.available_height();
+            // Rótulos não selecionáveis, para o clique chegar à linha.
+            ui.style_mut().interaction.selectable_labels = false;
+            let mut table = TableBuilder::new(ui)
+                .striped(true)
+                .resizable(true)
+                .sense(egui::Sense::click())
+                .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
+                .max_scroll_height(height)
+                .column(Column::exact(24.0));
+            const COLUMNS: [(&str, f32); 8] = [
+                ("Nome", 250.0),
+                ("Versão", 110.0),
+                ("Empresa", 170.0),
+                ("Tamanho", 80.0),
+                ("Plataforma", 75.0),
+                ("Instalado em", 90.0),
+                ("Site", 220.0),
+                ("Comentário", 260.0),
+            ];
+            for (_, width) in COLUMNS {
+                table = table.column(Column::initial(width).at_least(50.0).clip(true));
             }
+            table
+                .header(22.0, |mut header| {
+                    header.col(|_| {});
+                    for (title, _) in COLUMNS {
+                        header.col(|ui| {
+                            ui.strong(title);
+                        });
+                    }
+                })
+                .body(|body| {
+                    body.rows(24.0, shown.len(), |mut row| {
+                        let app = shown[row.index()];
+                        row.set_selected(self.selected.as_ref() == Some(&app.id));
+                        row.col(|ui| {
+                            if let Some(icon) = self.icons.get(&app.id) {
+                                ui.add(egui::Image::new(icon).fit_to_exact_size(egui::vec2(20.0, 20.0)));
+                            }
+                        });
+                        let date = app.date_br();
+                        let date = if app.date_estimated && !date.is_empty() { format!("~{date}") } else { date };
+                        // O nome é um item selecionável: acessível por teclado e leitor de tela.
+                        row.col(|ui| {
+                            if ui.selectable_label(self.selected.as_ref() == Some(&app.id), &app.name).clicked() {
+                                clicked = Some(app.id.clone());
+                            }
+                        });
+                        for text in [
+                            app.version.clone(),
+                            app.publisher.clone(),
+                            self.size_of(app),
+                            app.platform.clone(),
+                            date,
+                            app.website.clone(),
+                            app.comment.clone(),
+                        ] {
+                            row.col(|ui| {
+                                ui.label(text);
+                            });
+                        }
+                        if row.response().clicked() {
+                            clicked = Some(app.id.clone());
+                        }
+                    });
+                });
         });
+        if let Some(id) = clicked {
+            self.selected = Some(id);
+            self.blockers.clear();
+        }
     }
 
     fn leftovers_tab(&mut self, ui: &mut egui::Ui) {
-        let Some((app, items)) = &mut self.leftovers else {
+        if let Some(Leftovers { app, items, preview: true }) = &self.leftovers {
+            let app = app.clone();
+            ui.heading(format!("Prévia de resíduos de {}", app.name));
+            ui.label("O programa continua instalado; nada pode ser removido por esta tela.");
+            if ui.button("Desinstalar agora").clicked() {
+                self.confirm_uninstall(app);
+                return;
+            }
+            egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                for (residue, _) in items {
+                    ui.label(residue.target.to_string());
+                    let personal = if residue.user_data { " · pode ter dados pessoais" } else { "" };
+                    ui.weak(format!("      {}{personal}", residue.evidence));
+                }
+            });
+            return;
+        }
+        let Some(Leftovers { app, items, .. }) = &mut self.leftovers else {
             ui.label("Nenhuma varredura. Escolha um programa em \"Programas\".");
             return;
         };
@@ -403,42 +696,55 @@ impl Gui {
     fn monitor_tab(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let Ok(root) = self.root.clone() else { return };
-        ui.label("Opcional: monitore uma instalação para saber o que ela criou. A desinstalação fica mais precisa.");
+        ui.label("Monitore uma instalação para saber o que ela criou. A desinstalação fica mais precisa.");
         ui.label("Feche outros programas antes: o que eles criarem no período também aparece (desmarcado).");
         ui.add_space(8.0);
-        if !monitor::running(&root) {
-            let label = ui.label("Instalador (opcional, caminho completo):");
-            ui.text_edit_singleline(&mut self.installer).labelled_by(label.id);
-            if ui.button("Iniciar monitoramento").clicked() {
-                let installer = self.installer.trim().trim_matches('"').to_string();
-                self.work(&ctx, "Fotografando o sistema…", move || {
-                    let result = monitor::start(&root).and_then(|()| match installer.as_str() {
-                        "" => Ok(()),
-                        path if path.to_lowercase().ends_with(".msi") => {
-                            let mut c = sys::system_exe("msiexec.exe");
-                            c.arg("/i").arg(path);
-                            c.spawn().map(drop).map_err(|e| e.to_string())
-                        }
-                        path => std::process::Command::new(path).spawn().map(drop).map_err(|e| e.to_string()),
-                    });
-                    Box::new(move |gui, _| {
-                        gui.log.push(match result {
-                            Ok(()) => "Monitorando. Instale o programa e depois clique em Concluir.".into(),
-                            Err(e) => format!("Falha: {e}"),
-                        })
-                    })
-                });
+
+        ui.strong("Menu de contexto do Explorer");
+        if let Ok(exe) = std::env::current_exe() {
+            let state = shell::state(&exe);
+            let (status, button, enable) = match state {
+                shell::State::Off => ("Desativado.", "Ativar \"Instalação Monitorada\"", true),
+                shell::State::On => ("Ativado para arquivos .exe e .msi.", "Desativar", false),
+                shell::State::Stale => ("Aponta para outra cópia do LimpaTotal.", "Atualizar para esta cópia", true),
+            };
+            ui.label(status);
+            if ui.button(button).clicked()
+                && let Err(e) = shell::set_enabled(&exe, enable)
+            {
+                self.log.push(e);
             }
-        } else {
-            let label = ui.label("Nome do programa instalado:");
-            ui.text_edit_singleline(&mut self.monitor_name).labelled_by(label.id);
-            let named = !self.monitor_name.trim().is_empty();
-            if ui.add_enabled(named, egui::Button::new("Concluir monitoramento")).clicked() {
-                let name = self.monitor_name.trim().to_string();
+            ui.weak("No Windows 11 a opção fica em \"Mostrar mais opções\" (ou Shift+F10).");
+        }
+        ui.add_space(12.0);
+
+        ui.strong("Instalador");
+        let idle = self.monitor_job.is_none() && !monitor::running(&root);
+        if ui.add_enabled(idle, egui::Button::new("Selecionar instalador e monitorar…")).clicked() {
+            self.monitor_installer(&ctx, None);
+        }
+        if self.monitor_job.is_some() {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Aguardando a instalação terminar…");
+            });
+        }
+        if !monitor::running(&root) {
+            return;
+        }
+        ui.add_space(12.0);
+        ui.label("Monitoramento em andamento. Se ele não terminar sozinho, conclua depois de instalar.");
+        let label = ui.label("Nome do programa (opcional):");
+        ui.text_edit_singleline(&mut self.monitor_name).labelled_by(label.id);
+        ui.horizontal(|ui| {
+            if ui.button("Concluir agora").clicked() {
+                let (root, name) = (root.clone(), self.monitor_name.clone());
                 self.work(&ctx, "Comparando…", move || {
                     let result = monitor::finish(&root, &name);
                     Box::new(move |gui, ctx| match result {
-                        Ok(created) => {
+                        Ok((name, created)) => {
+                            // Para de esperar o instalador, que pode ter deixado o app aberto.
+                            gui.monitor_job = None;
                             gui.log.push(format!("{name}: {} itens criados foram registrados.", created.len()));
                             gui.reload(ctx);
                         }
@@ -446,7 +752,13 @@ impl Gui {
                     })
                 });
             }
-        }
+            if ui.button("Descartar").clicked() {
+                match monitor::cancel(&root) {
+                    Ok(()) => self.monitor_job = None,
+                    Err(e) => self.log.push(e),
+                }
+            }
+        });
     }
 }
 
@@ -459,6 +771,7 @@ impl eframe::App for Gui {
             self.busy = None;
             update(self, &ctx);
         }
+        self.poll_background(&ctx);
         let idle = self.busy.is_none();
 
         egui::Panel::top("topo").show(ui, |ui| {

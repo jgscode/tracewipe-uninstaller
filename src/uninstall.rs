@@ -73,7 +73,7 @@ fn product_code(app: &App) -> Option<&str> {
 const UNRELATED: [&str; 6] = ["msedge.exe", "chrome.exe", "firefox.exe", "brave.exe", "opera.exe", "explorer.exe"];
 
 /// Espera o processo e todos os descendentes: muitos desinstaladores se copiam e relançam.
-fn wait_tree(mut cmd: Command) -> Result<i32, std::io::Error> {
+pub(crate) fn wait_tree(mut cmd: Command) -> Result<i32, std::io::Error> {
     // O desinstalador não pode escrever no stdout nem ler o stdin: no MCP, são o canal JSON-RPC.
     let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
     let mut family: HashSet<Pid> = HashSet::from([Pid::from_u32(child.id())]);
@@ -212,6 +212,7 @@ mod tests {
             key: Some(key.clone()),
             package: String::new(),
             family: String::new(),
+            ..App::default()
         };
         let (outcome, items) = uninstall_and_scan(&app, &[]);
         let _ = key.root().delete_subkey_all(&key.path);

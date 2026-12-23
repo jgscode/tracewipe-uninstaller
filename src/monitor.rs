@@ -1,15 +1,21 @@
 //! Monitor opcional: fotografa pastas e registro antes e depois de uma instalação.
 use crate::inventory::{App, RegPath, UNINSTALL, views};
+use crate::{sys, uninstall};
 use crate::protect::{is_within, norm};
 use crate::remove::Target;
 use crate::scan::{self, Confidence, Residue};
 use crate::sys::env_path;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
+use std::io::Write;
+use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
 use std::path::{Path, PathBuf};
 
 #[derive(Serialize, Deserialize, Default)]
 pub struct Snapshot {
+    /// Distingue um monitoramento do seguinte.
+    id: u128,
     items: Vec<Target>,
 }
 
@@ -56,7 +62,8 @@ pub fn snapshot() -> Snapshot {
     if let Some(temp) = env_path("LOCALAPPDATA").map(|l| l.join("Temp")) {
         items.retain(|t| !matches!(t, Target::Path(p) if is_within(p, &temp)));
     }
-    Snapshot { items }
+    let id = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    Snapshot { id, items }
 }
 
 fn id(t: &Target) -> String {
@@ -79,29 +86,123 @@ pub fn diff(before: &Snapshot, after: &Snapshot) -> Vec<Target> {
     new.iter().filter(|t| !covered(t)).map(|t| (*t).clone()).collect()
 }
 
-pub fn start(root: &Path) -> Result<(), String> {
-    let json = serde_json::to_vec(&snapshot()).map_err(|e| e.to_string())?;
-    std::fs::write(root.join("monitor-antes.json"), json).map_err(|e| e.to_string())
+fn pending(root: &Path) -> PathBuf {
+    root.join("monitor-antes.json")
+}
+
+/// Recusa um segundo monitoramento: o menu de contexto pode abrir outra janela.
+pub fn start(root: &Path) -> Result<u128, String> {
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(pending(root))
+        .map_err(|_| "já há um monitoramento em andamento; conclua ou descarte".to_string())?;
+    let before = snapshot();
+    let json = serde_json::to_vec(&before).map_err(|e| e.to_string())?;
+    file.write_all(&json).map_err(|e| e.to_string())?;
+    Ok(before.id)
+}
+
+/// O monitoramento `id` ainda é o que está em andamento?
+fn current(root: &Path, id: u128) -> bool {
+    std::fs::read(pending(root))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Snapshot>(&b).ok())
+        .is_some_and(|s| s.id == id)
+}
+
+/// Conclui o monitoramento `id` se um programa novo apareceu.
+fn finish_if_installed(root: &Path, id: u128) -> Result<Option<(String, usize)>, String> {
+    if !current(root, id) {
+        return Ok(None); // a pessoa já concluiu ou descartou
+    }
+    let created = changes(root)?;
+    let Some(name) = new_program(&created) else { return Ok(None) };
+    save(root, &name, &created)?;
+    Ok(Some((name, created.len())))
 }
 
 pub fn running(root: &Path) -> bool {
-    root.join("monitor-antes.json").is_file()
+    pending(root).is_file()
 }
 
-/// Encerra o monitoramento e grava o que foi criado.
-pub fn finish(root: &Path, name: &str) -> Result<Vec<Target>, String> {
-    let file = root.join("monitor-antes.json");
-    let bytes = std::fs::read(&file).map_err(|_| "nenhum monitoramento em andamento".to_string())?;
-    let before: Snapshot = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-    let created = diff(&before, &snapshot());
+pub fn cancel(root: &Path) -> Result<(), String> {
+    std::fs::remove_file(pending(root)).map_err(|e| e.to_string())
+}
+
+/// Nome do primeiro programa registrado entre os itens novos.
+fn new_program(created: &[Target]) -> Option<String> {
+    let prefix = format!(r"{}\", UNINSTALL.to_lowercase());
+    created.iter().find_map(|t| match t {
+        Target::Key(k) if k.path.to_lowercase().starts_with(&prefix) => {
+            Some(k.string("DisplayName")).filter(|n| !n.is_empty())
+        }
+        _ => None,
+    })
+}
+
+fn changes(root: &Path) -> Result<Vec<Target>, String> {
+    let bytes = std::fs::read(pending(root)).map_err(|_| "nenhum monitoramento em andamento".to_string())?;
+    let before: Snapshot = serde_json::from_slice(&bytes).map_err(|e| format!("fotografia incompleta, descarte: {e}"))?;
+    Ok(diff(&before, &snapshot()))
+}
+
+fn save(root: &Path, name: &str, created: &[Target]) -> Result<(), String> {
     let dir = root.join("monitor");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let safe: String = name.chars().filter(|c| c.is_alphanumeric() || " -_".contains(*c)).take(60).collect();
-    let record = Record { name: name.into(), created: created.clone() };
+    let record = Record { name: name.into(), created: created.to_vec() };
     let json = serde_json::to_vec_pretty(&record).map_err(|e| e.to_string())?;
     std::fs::write(dir.join(format!("{}.json", safe.trim())), json).map_err(|e| e.to_string())?;
-    std::fs::remove_file(file).map_err(|e| e.to_string())?;
-    Ok(created)
+    cancel(root)
+}
+
+/// Encerra o monitoramento e grava o que foi criado. Sem nome, usa o do programa novo.
+pub fn finish(root: &Path, name: &str) -> Result<(String, Vec<Target>), String> {
+    let created = changes(root)?;
+    let name = match name.trim() {
+        "" => new_program(&created).unwrap_or_else(|| "Instalação monitorada".into()),
+        n => n.to_string(),
+    };
+    save(root, &name, &created)?;
+    Ok((name, created))
+}
+
+/// Comando para um instalador escolhido pela pessoa.
+fn installer_command(installer: &Path) -> Result<Command, String> {
+    let extension = installer.extension().unwrap_or_default().to_string_lossy().to_lowercase();
+    if !installer.is_file() || !["exe", "msi"].contains(&extension.as_str()) {
+        return Err(format!("instalador inválido: {}", installer.display()));
+    }
+    let mut command = if extension == "msi" {
+        let mut c = Command::new(sys::windir().join(r"System32\msiexec.exe"));
+        c.arg("/i").arg(installer);
+        c
+    } else {
+        Command::new(installer)
+    };
+    if let Some(dir) = installer.parent() {
+        command.current_dir(dir);
+    }
+    Ok(command)
+}
+
+/// Fotografa, executa o instalador e espera. Conclui sozinho se um programa novo aparecer;
+/// `None` deixa o monitoramento aberto para a pessoa concluir ou descartar.
+pub fn run_installer(root: &Path, installer: &Path) -> Result<Option<(String, usize)>, String> {
+    let command = installer_command(installer)?;
+    let id = start(root)?;
+    if let Err(e) = uninstall::wait_tree(command) {
+        if !current(root, id) {
+            return Ok(None); // o tempo esgotou depois de a pessoa já ter encerrado
+        }
+        // Um instalador que nem abriu não deixa monitoramento pendente.
+        if e.kind() != std::io::ErrorKind::Other {
+            cancel(root)?;
+        }
+        return Err(format!("instalador: {e}"));
+    }
+    finish_if_installed(root, id)
 }
 
 /// Acrescenta à varredura o que o monitor viu na instalação deste programa.
@@ -137,10 +238,66 @@ mod tests {
     use super::*;
 
     #[test]
+    fn refuses_second_monitor_and_bad_installer() {
+        let root = std::env::temp_dir().join(format!("lt-monitor-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(pending(&root), "").unwrap();
+        assert!(start(&root).is_err());
+        cancel(&root).unwrap();
+        assert!(run_installer(&root, &root.join("nao-existe.exe")).is_err());
+        assert!(!running(&root));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Instalador falso: cria pasta e chave em HKCU e deve ser reconhecido sozinho.
+    #[test]
+    fn monitors_a_fake_installer() {
+        use crate::inventory::Hive;
+        let name = format!("LtInstalado{}", std::process::id());
+        let local = sys::env_path("LOCALAPPDATA").unwrap();
+        let root = local.join(format!("{name}-dados"));
+        let installed = local.join("Programs").join(&name);
+        std::fs::create_dir_all(&root).unwrap();
+        let key = RegPath::new(Hive::Hkcu, false, format!(r"{UNINSTALL}\{name}"));
+        // O .cmd faz o papel do instalador; run_installer só aceita .exe/.msi, então usa as partes.
+        let script = root.join("instalar.cmd");
+        std::fs::write(
+            &script,
+            format!("@echo off\r\nmkdir \"{}\"\r\nreg add \"HKCU\\{}\" /v DisplayName /d {name} /f\r\n", installed.display(), key.path),
+        )
+        .unwrap();
+        start(&root).unwrap();
+        let mut command = Command::new(sys::windir().join(r"System32\cmd.exe"));
+        command.arg("/c").arg(&script);
+        uninstall::wait_tree(command).unwrap();
+        let (found, created) = finish(&root, "").unwrap();
+        let _ = key.root().delete_subkey_all(&key.path);
+        std::fs::remove_dir_all(&installed).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(created.contains(&Target::Path(installed)), "{created:?}");
+        assert!(created.contains(&Target::Key(key)), "{created:?}");
+        // Outra instalação real pode ocorrer em paralelo; o nosso programa tem de estar entre os novos.
+        assert!(!found.is_empty());
+    }
+
+    #[test]
+    fn old_wait_leaves_the_next_monitor_alone() {
+        let root = std::env::temp_dir().join(format!("lt-antigo-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let first = start(&root).unwrap();
+        cancel(&root).unwrap();
+        let second = start(&root).unwrap();
+        assert_ne!(first, second);
+        assert_eq!(finish_if_installed(&root, first), Ok(None));
+        assert!(current(&root, second));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn diff_reports_only_topmost_new_items() {
         let path = |p: &str| Target::Path(p.into());
-        let before = Snapshot { items: vec![path(r"C:\a\velho")] };
-        let after = Snapshot { items: vec![path(r"C:\a\velho"), path(r"C:\a\novo"), path(r"C:\a\novo\dentro")] };
+        let before = Snapshot { id: 0, items: vec![path(r"C:\a\velho")] };
+        let after = Snapshot { id: 0, items: vec![path(r"C:\a\velho"), path(r"C:\a\novo"), path(r"C:\a\novo\dentro")] };
         assert_eq!(diff(&before, &after), vec![path(r"C:\a\novo")]);
     }
 }

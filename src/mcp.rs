@@ -278,6 +278,22 @@ mod tests {
     }
 
     #[test]
+    fn kept_items_are_called_out_before_removal() {
+        let mut server = Server::new(true, std::env::temp_dir());
+        // Devolver `false` garante que nada é removido.
+        server.confirm = |question| {
+            assert!(question.contains("ATENÇÃO") && question.contains(r"C:\nao\existe"), "{question}");
+            false
+        };
+        let target = crate::remove::Target::Path(r"C:\nao\existe".into());
+        let item = Residue { target, evidence: String::new(), confidence: scan::Confidence::Low, user_data: true, keep: true };
+        server.plans.insert("p".into(), (App::default(), vec![item]));
+        let line = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"remove_leftovers","arguments":{"plan_id":"p","item_ids":[0]}}}"#;
+        let reply = server.handle(line).unwrap();
+        assert!(reply["result"]["content"][0]["text"].as_str().unwrap().contains("recusou"));
+    }
+
+    #[test]
     fn read_only_by_default_and_plan_required() {
         let mut server = Server::new(false, std::env::temp_dir());
         let init = server.handle(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#).unwrap();

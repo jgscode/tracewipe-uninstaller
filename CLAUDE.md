@@ -34,6 +34,8 @@ Não remova nem mude o comportamento destes sem decisão explícita.
 - Lista com ícone, nome, versão, empresa, tamanho, plataforma, site, comentário e data de
   instalação, com busca por campo.
 - Prévia de resíduos antes de desinstalar, sem remover nada.
+- Filtros da lista num único menu "Filtros", à direita da busca; o primeiro é "Último uso". Filtro
+  só lista: não marca nem sugere desinstalar.
 - Monitor: "Instalação Monitorada" no menu de contexto do Explorer, com ícone, e escolha do
   arquivo instalador pela própria aba.
 - Abas App, Resíduos, Backups e Monitor; dentro de App, as sub-abas Normais, Microsoft Store e
@@ -63,13 +65,14 @@ Até 2026-12-23. O detalhe de cada item está no `git log`.
 | Backup "Nenhum" | apaga de vez, com aviso na tela e na confirmação; só na janela | `dcb0f70` |
 | Marcar todos | marca todos os resíduos, menos o grupo "Preservar" e pastas que o contêm | `9201d52` |
 | Espaço | tamanho de cada arquivo ou pasta, medido em segundo plano, e total dos marcados | 2026-12-23 |
+| Último uso | estimativa por UserAssist, Prefetch e processos abertos; filtro, coluna e detalhe | `c5b72b5`, 2026-12-23 |
 
 ## Comandos
 
 ```
 cargo build                    # depuração: não pede administrador
 cargo build --release          # limpatotal.exe (pede administrador) e limpatotal-mcp.exe
-cargo test                     # em 2026-12-23: 35 na biblioteca + 4 na janela
+cargo test                     # em 2026-12-23: 37 na biblioteca + 5 na janela
 cargo clippy --all-targets     # precisa ficar sem avisos
 ```
 
@@ -104,12 +107,14 @@ cargo clippy --all-targets     # precisa ficar sem avisos
 | `monitor.rs` | fotografia antes/depois de uma instalação |
 | `shell.rs` | verbo do menu de contexto (HKCU, `.exe`/`.msi`) |
 | `features.rs` | recursos opcionais do Windows (PowerShell) |
+| `usage.rs` | último uso estimado de cada programa (só leitura) |
 | `media.rs` | ícones, plataforma do PE, tamanho de pasta |
 | `sys.rs` | elevação, pasta de dados, ponto de restauração, reinício com retomada |
 | `mcp.rs` | servidor MCP (JSON-RPC por stdio, escrito à mão) |
 | `main.rs` | janela; argumentos `--retomar` e `--monitorar "instalador"` |
 | `gui.rs` | estado, ações, navegação, diálogos, testes da janela |
 | `gui/views.rs` | as telas (só desenham e chamam ações de `gui.rs`) |
+| `gui/filters.rs` | menu "Filtros"; filtro novo = campo em `Filters`, `matches`, `chips` e seção em `menu` |
 | `gui/theme.rs` | cores claro/escuro, fontes do Windows, espaçamento, componentes |
 
 Pasta de dados (quarentena e monitor): `%ProgramFiles%\LimpaTotal\dados` quando elevado
@@ -154,6 +159,9 @@ Um erro aqui apaga dados de verdade.
 
 ## Interface
 
+- **"Sem registro de uso" nunca é "não usado".** Os prazos só incluem quem tem data conhecida e
+  instalação também antiga; serviços, drivers, componentes e ferramentas de linha de comando podem não
+  deixar registro.
 - Espaçamento em `theme.rs`: `EDGE` 16, `BLOCK` 12, `ITEM` 8. Painéis usam `theme::page`.
 - Botão preenchido: `theme::primary` / `theme::danger`. No egui 0.38 o **foco usa o estilo
   `active`**; o contorno de foco fica ali.
@@ -190,6 +198,8 @@ Não diga que funcionam sem testar.
 
 ## Pendências conhecidas
 
+- "Último uso" é estimativa: vem do perfil da conta que elevou, o Prefetch casa só pelo nome do
+  executável e o Windows renova a data de instalação em atualizações (o programa conta como recente).
 - A varredura não cobre regras de firewall, valor padrão de extensões (`.ext`), `TypeLib`,
   `Interface`, `AppID`, `RegisteredApplications` nem caminhos de registro escritos com `%VAR%`.
 - A varredura leva cerca de 0,65 s por programa em release (medido em 109 programas).

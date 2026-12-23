@@ -45,6 +45,9 @@ computador e esvaziar backups só existem na janela.
 - Com o backup em "Nenhum", a remoção é definitiva. Com quarentena, o espaço em disco só é
   liberado quando o backup é excluído.
 - "Marcar todos" não inclui o grupo "Preservar", marcado item a item.
+- O filtro "Último uso" é uma estimativa pelos registros do Windows (Explorer e Prefetch), que
+  começam quando o sistema os criou. Sem registro não quer dizer sem uso, e um programa atualizado há
+  pouco conta como recente.
 - O ponto de restauração não recupera documentos nem AppData, e o Windows limita a um por 24 h.
 - Produtos da Microsoft marcados como não removíveis (`NoRemove`, como o Edge) aparecem como
   protegidos: a janela e o MCP não os desinstalam nem forçam a remoção.

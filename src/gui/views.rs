@@ -1,6 +1,6 @@
 //! As telas. Só desenham e disparam as ações definidas em `gui.rs`.
 use super::theme::{self, badge, card, danger, empty_state, primary, title};
-use super::{Gui, Leftovers, Pending, SortBy, Tab, size_text, sort_apps, web_url};
+use super::{Gui, Leftovers, Pending, SortBy, Tab, sort_apps, web_url};
 use eframe::egui::{self, RichText, vec2};
 use egui_extras::{Column, TableBuilder};
 use limpatotal::blockers::Action;
@@ -15,7 +15,7 @@ const ROW: f32 = 34.0;
 /// Campo de busca com ícone; Ctrl+F leva o cursor até ele.
 fn search_box(ui: &mut egui::Ui, text: &mut String, hint: &str) {
     let by = ui.label(theme::icon(theme::SEARCH, 15.0).weak());
-    let width = (ui.available_width() - 330.0).clamp(160.0, 420.0);
+    let width = (ui.available_width() - 405.0).clamp(140.0, 420.0);
     let field = ui
         .add(egui::TextEdit::singleline(text).hint_text(hint).desired_width(width).margin(vec2(10.0, 6.0)))
         .labelled_by(by.id)
@@ -26,6 +26,14 @@ fn search_box(ui: &mut egui::Ui, text: &mut String, hint: &str) {
     if !text.is_empty() && ui.button("Limpar").clicked() {
         text.clear();
     }
+}
+
+fn loading(ui: &mut egui::Ui, text: &str) {
+    ui.vertical_centered(|ui| {
+        ui.add_space(48.0);
+        ui.spinner();
+        ui.label(text);
+    });
 }
 
 fn type_name(source: &Source) -> &'static str {
@@ -48,6 +56,10 @@ fn placeholder(ui: &mut egui::Ui, name: &str, size: f32) {
 
 /// Cabeçalho de tabela; devolve `true` quando pedem para ordenar por ele.
 fn header(ui: &mut egui::Ui, text: &str, sort: Option<bool>) -> bool {
+    // Só o nome é um botão nas células; os demais títulos alinham com texto puro.
+    if text != "Nome" {
+        ui.spacing_mut().button_padding.x = 0.0;
+    }
     let mark = match sort {
         Some(true) => " ↓",
         Some(false) => " ↑",
@@ -113,7 +125,7 @@ impl Gui {
             self.confirm_uninstall(app.clone());
         }
         if ui
-            .add(egui::Button::new("Ver resíduos (sem remover)").min_size(vec2(width, 32.0)))
+            .add_sized(vec2(width, 32.0), egui::Button::new("Ver resíduos (sem remover)"))
             .on_hover_text("Mostra o que sobraria. Nada é apagado.")
             .clicked()
         {
@@ -122,7 +134,7 @@ impl Gui {
         ui.add_space(6.0);
 
         // Botão comum em vez de cabeçalho recolhível: assim leitores de tela conseguem acioná-lo.
-        let open = self.show_trouble || !self.blockers.is_empty();
+        let open = self.show_trouble;
         let mark = if open { "▾" } else { "▸" };
         let toggle = egui::Button::new(title(format!("{mark} Problemas para desinstalar?"))).frame_when_inactive(false);
         if ui.add(toggle).clicked() {
@@ -214,11 +226,7 @@ impl Gui {
             .collect();
         if shown.is_empty() {
             if self.apps.is_empty() && self.busy.is_some() {
-                ui.vertical_centered(|ui| {
-                    ui.add_space(48.0);
-                    ui.spinner();
-                    ui.label("Listando os programas instalados…");
-                });
+                loading(ui, "Listando os programas instalados…");
             } else if self.filter.trim().is_empty() {
                 empty_state(ui, theme::PACKAGE, "Nenhum programa aqui", "Use \"Atualizar\" para listar de novo.");
             } else {
@@ -226,11 +234,10 @@ impl Gui {
             }
             return;
         }
-        let total: u64 = shown.iter().filter_map(|a| self.size_kb(a)).sum();
         let (by, descending) = self.sort;
         sort_apps(&mut shown, by, descending, |a| self.size_kb(a));
         let noun = if store { "apps da Store" } else { "programas" };
-        ui.label(RichText::new(format!("{} {noun} · {} ocupados", shown.len(), size_text(total))).weak());
+        ui.label(RichText::new(format!("{} {noun}", shown.len())).weak());
 
         // Com o painel aberto, o que ele já mostra sai da tabela.
         let compact = self.selected_app().is_some();
@@ -345,7 +352,10 @@ impl Gui {
                 self.load_features(&ctx);
             }
         });
-        let Some(list) = &self.features else { return };
+        let Some(list) = &self.features else {
+            loading(ui, "Consultando os recursos do Windows…");
+            return;
+        };
         let query = self.filter.trim().to_lowercase();
         let shown: Vec<&Feature> = list
             .iter()
@@ -455,6 +465,7 @@ impl Gui {
         egui::Panel::bottom("acoes").show(ui, |ui| {
             ui.add_space(8.0);
             ui.horizontal_wrapped(|ui| {
+                theme::visible_boxes(ui);
                 ui.label(title("Antes de remover, guardar em:"));
                 ui.radio_value(&mut self.backup, Backup::Quarantine, "Quarentena do LimpaTotal");
                 ui.radio_value(&mut self.backup, Backup::RestorePoint, "Ponto de restauração do Windows");
@@ -644,11 +655,17 @@ fn residue_list(ui: &mut egui::Ui, items: &mut [(Residue, bool)], editable: bool
                     if index > 0 {
                         ui.separator();
                     }
+                    ui.spacing_mut().interact_size.y = 30.0;
                     if editable {
-                        ui.checkbox(marked, residue.target.to_string());
+                        ui.scope(|ui| {
+                            theme::visible_boxes(ui);
+                            ui.checkbox(marked, residue.target.to_string());
+                        });
                     } else {
                         ui.add(egui::Label::new(residue.target.to_string()).wrap());
                     }
+                    // A altura da linha vem daqui; sem isso as etiquetas parecem botões.
+                    ui.spacing_mut().interact_size.y = 0.0;
                     ui.horizontal_wrapped(|ui| {
                         let (text, color) = match residue.confidence {
                             Confidence::High => ("confiança alta", p.good),

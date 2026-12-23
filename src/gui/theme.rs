@@ -140,6 +140,12 @@ fn apply(style: &mut egui::Style, dark: bool) {
     widgets.inactive.bg_fill = if dark { rgb(0x3A, 0x41, 0x4B) } else { rgb(0xD5, 0xDA, 0xE1) };
 }
 
+/// Contorno forte para caixas e opções desmarcadas não parecerem desativadas.
+pub fn visible_boxes(ui: &mut egui::Ui) {
+    let color = ui.visuals().weak_text_color();
+    ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::new(1.0, color);
+}
+
 pub fn title(text: impl Into<String>) -> RichText {
     RichText::new(text).family(semibold())
 }
@@ -152,13 +158,15 @@ pub fn icon(glyph: &str, size: f32) -> RichText {
 fn filled(ui: &mut egui::Ui, text: &str, color: Color32, width: f32) -> egui::Response {
     ui.scope(|ui| {
         let widgets = &mut ui.visuals_mut().widgets;
-        for (widget, factor) in [(&mut widgets.inactive, 1.0), (&mut widgets.hovered, 1.15), (&mut widgets.active, 0.85)] {
-            widget.weak_bg_fill = color.gamma_multiply(factor).to_opaque();
+        for (widget, factor) in [(&mut widgets.inactive, 1.0), (&mut widgets.hovered, 1.15), (&mut widgets.active, 0.8)] {
+            let shade = |c: u8| (f32::from(c) * factor).min(255.0) as u8;
+            widget.weak_bg_fill = Color32::from_rgb(shade(color.r()), shade(color.g()), shade(color.b()));
             widget.bg_stroke = Stroke::NONE;
             widget.fg_stroke.color = Color32::WHITE;
         }
-        // Contorno claro no foco, para quem navega por teclado.
-        widgets.hovered.bg_stroke = Stroke::new(1.0, Color32::WHITE);
+        // O egui usa `active` para o foco: o contorno mostra onde está quem navega por teclado.
+        let outline = if ui.visuals().dark_mode { Color32::WHITE } else { Color32::BLACK };
+        ui.visuals_mut().widgets.active.bg_stroke = Stroke::new(2.0, outline);
         ui.add_sized(vec2(width, 34.0), egui::Button::new(title(text)))
     })
     .inner

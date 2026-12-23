@@ -383,6 +383,7 @@ impl Gui {
                     if found.is_empty() {
                         gui.log.push(format!("{}: nenhum bloqueio encontrado.", app.name));
                     }
+                    gui.show_trouble |= !found.is_empty();
                     gui.blockers = found;
                 }
                 Some(Err(e)) => gui.log.push(format!("Falha ao verificar: {e}")),
@@ -415,6 +416,13 @@ impl Gui {
             Box::new(move |gui, ctx| {
                 if let Some(o) = &outcome {
                     gui.log.push(format!("{}: {}", app.name, o.advice()));
+                }
+                // Desinstalação barrada: leva ao programa, onde estão as soluções.
+                if items.is_none() && !blocked.is_empty() {
+                    gui.tab = if app.source == Source::Store { Tab::Store } else { Tab::Apps };
+                    gui.category = gui.tab;
+                    gui.selected = Some(app.id.clone());
+                    gui.show_trouble = true;
                 }
                 gui.blockers = blocked;
                 if let Some(items) = items {
@@ -525,8 +533,8 @@ impl Gui {
         if tab == self.tab {
             return;
         }
-        // Seleção e busca de uma categoria não valem na outra.
-        if matches!(tab, Tab::Apps | Tab::Store) {
+        // Seleção e busca de uma categoria não valem na outra; voltar à mesma as mantém.
+        if matches!(tab, Tab::Apps | Tab::Store) && tab != self.category {
             self.selected = None;
             self.blockers.clear();
         }

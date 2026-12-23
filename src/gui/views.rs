@@ -1,6 +1,6 @@
 //! As telas. Só desenham e disparam as ações definidas em `gui.rs`.
 use super::theme::{self, badge, card, danger, empty_state, primary, title};
-use super::{Gui, Leftovers, Pending, SortBy, Tab, sort_apps, web_url};
+use super::{Gui, Leftovers, Pending, RowAction, SortBy, Tab, sort_apps, web_url};
 use eframe::egui::{self, RichText, vec2};
 use egui_extras::{Column, TableBuilder};
 use limpatotal::blockers::Action;
@@ -8,7 +8,7 @@ use limpatotal::features::{Feature, State};
 use limpatotal::inventory::{App, Field, Source};
 use limpatotal::remove::{self, Backup, Target};
 use limpatotal::scan::{Confidence, Residue};
-use limpatotal::{monitor, shell, sys};
+use limpatotal::{monitor, shell};
 
 const ROW: f32 = 34.0;
 
@@ -34,6 +34,38 @@ fn loading(ui: &mut egui::Ui, text: &str) {
         ui.spinner();
         ui.label(text);
     });
+}
+
+/// Menu de botão direito. Os itens destrutivos pedem a mesma confirmação dos botões.
+fn row_menu(ui: &mut egui::Ui, app: &App, chosen: &mut Option<(RowAction, App)>) {
+    let mut item = |ui: &mut egui::Ui, text: &str, action| {
+        if ui.button(text).clicked() {
+            *chosen = Some((action, app.clone()));
+        }
+    };
+    ui.label(title(&app.name));
+    if app.protected {
+        ui.label(RichText::new("Protegido pelo Windows").small().weak());
+    }
+    ui.separator();
+    item(ui, "Ver detalhes", RowAction::Details);
+    if !app.protected {
+        item(ui, "Desinstalar…", RowAction::Uninstall);
+        item(ui, "Ver resíduos (sem remover)", RowAction::Preview);
+        item(ui, "O que está bloqueando?", RowAction::Blockers);
+        if app.source != Source::Store {
+            item(ui, "Remoção forçada…", RowAction::Forced);
+        }
+    }
+    ui.separator();
+    // A pasta de um app da Store é restrita pelo Windows.
+    if app.source != Source::Store && app.location.as_ref().is_some_and(|d| d.is_dir()) {
+        item(ui, "Abrir a pasta", RowAction::OpenFolder);
+    }
+    if web_url(&app.website) {
+        item(ui, "Abrir o site", RowAction::OpenSite);
+    }
+    item(ui, "Copiar o nome", RowAction::CopyName);
 }
 
 fn type_name(source: &Source) -> &'static str {
@@ -157,11 +189,7 @@ impl Gui {
                 if app.source != Source::Store
                     && ui.button("Remoção forçada").on_hover_text("Para desinstaladores quebrados").clicked()
                 {
-                    let text = format!(
-                        "Pular o desinstalador e procurar os restos de \"{}\"? Use quando ele está quebrado. O risco de falso positivo é maior: revise cada item.",
-                        app.name
-                    );
-                    self.confirm = Some((text, Pending::Forced(app.clone())));
+                    self.confirm_forced(app.clone());
                 }
                 for blocker in self.blockers.clone() {
                     card(ui, |ui| {
@@ -216,10 +244,7 @@ impl Gui {
                 if !web_url(&app.website) {
                     ui.add(egui::Label::new(&app.website).wrap());
                 } else if ui.link(&app.website).clicked() {
-                    let mut explorer = std::process::Command::new(sys::windir().join("explorer.exe"));
-                    if let Err(e) = explorer.arg(&app.website).spawn() {
-                        self.log.push(format!("Não abriu o site: {e}"));
-                    }
+                    self.open_in_explorer(&app.website);
                 }
             }
         });
@@ -267,6 +292,7 @@ impl Gui {
 
         let mut clicked = None;
         let mut sort_by = None;
+        let mut chosen = None;
         egui::ScrollArea::horizontal().auto_shrink(false).show(ui, |ui| {
             let height = ui.available_height();
             // Rótulos não selecionáveis, para o clique chegar à linha.
@@ -313,9 +339,11 @@ impl Gui {
                         // O nome é um item selecionável: acessível por teclado e leitor de tela.
                         row.col(|ui| {
                             let name = egui::Button::selectable(selected, &app.name).frame_when_inactive(false);
-                            if ui.add(name).clicked() {
+                            let name = ui.add(name);
+                            if name.clicked() {
                                 clicked = Some(app.id.clone());
                             }
+                            name.context_menu(|ui| row_menu(ui, app, &mut chosen));
                         });
                         for &(column, ..) in columns.iter().skip(1) {
                             let mut date = app.date_br();
@@ -340,9 +368,11 @@ impl Gui {
                                 }
                             });
                         }
-                        if row.response().clicked() {
+                        let whole = row.response();
+                        if whole.clicked() {
                             clicked = Some(app.id.clone());
                         }
+                        whole.context_menu(|ui| row_menu(ui, app, &mut chosen));
                     });
                 });
         });
@@ -352,8 +382,10 @@ impl Gui {
             self.sort = (key, if by == key { !descending } else { start_descending });
         }
         if let Some(id) = clicked {
-            self.selected = Some(id);
-            self.blockers.clear();
+            self.select(id);
+        }
+        if let Some((action, app)) = chosen {
+            self.run_row_action(ui.ctx(), action, app);
         }
     }
 

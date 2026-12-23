@@ -136,6 +136,19 @@ enum Pending {
     DiscardMonitor,
 }
 
+/// Item escolhido no menu de botão direito da lista.
+#[derive(Clone, Copy)]
+enum RowAction {
+    Details,
+    Uninstall,
+    Preview,
+    Blockers,
+    Forced,
+    OpenFolder,
+    OpenSite,
+    CopyName,
+}
+
 impl Pending {
     fn title(&self) -> &'static str {
         match self {
@@ -326,6 +339,50 @@ impl Gui {
             text.push_str(" Os dados locais deste app da Store serão apagados e a quarentena não os recupera.");
         }
         self.confirm = Some((text, Pending::Uninstall(app)));
+    }
+
+    fn confirm_forced(&mut self, app: App) {
+        let text = format!(
+            "Pular o desinstalador e procurar os restos de \"{}\"? Use quando ele está quebrado. O risco de falso positivo é maior: revise cada item.",
+            app.name
+        );
+        self.confirm = Some((text, Pending::Forced(app)));
+    }
+
+    /// Pelo Explorer, para o navegador ou a janela da pasta não herdarem a elevação.
+    fn open_in_explorer(&mut self, target: impl AsRef<std::ffi::OsStr>) {
+        let mut explorer = std::process::Command::new(sys::windir().join("explorer.exe"));
+        if let Err(e) = explorer.arg(target).spawn() {
+            self.log.push(format!("Não abriu: {e}"));
+        }
+    }
+
+    fn select(&mut self, id: String) {
+        self.selected = Some(id);
+        self.blockers.clear();
+    }
+
+    fn run_row_action(&mut self, ctx: &egui::Context, action: RowAction, app: App) {
+        match action {
+            RowAction::Details => self.select(app.id),
+            RowAction::Uninstall => self.confirm_uninstall(app),
+            RowAction::Preview => self.preview(ctx, app),
+            RowAction::Blockers => {
+                // O resultado aparece no painel do programa.
+                self.select(app.id.clone());
+                self.show_trouble = true;
+                self.check_blockers(ctx, app);
+            }
+            RowAction::Forced => self.confirm_forced(app),
+            // Só pasta: o caminho vem do registro, e o Explorer executaria um arquivo.
+            RowAction::OpenFolder => {
+                if let Some(dir) = app.location.filter(|d| d.is_dir()) {
+                    self.open_in_explorer(dir);
+                }
+            }
+            RowAction::OpenSite => self.open_in_explorer(app.website),
+            RowAction::CopyName => ctx.copy_text(app.name),
+        }
     }
 
     fn work(&mut self, ctx: &egui::Context, label: &str, job: impl FnOnce() -> Update + Send + 'static) {

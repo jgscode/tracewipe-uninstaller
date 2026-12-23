@@ -4,7 +4,8 @@ Desinstalador para Windows 10/11 em Rust, no estilo do Revo Uninstaller: roda o 
 oficial, procura resíduos e remove o que a pessoa aprovar. Tem janela gráfica (egui) e um
 servidor MCP para agentes de IA sobre o mesmo núcleo.
 
-A interface, os comentários e a documentação são em **português**; mensagens de commit, em inglês.
+A interface, os comentários e a documentação são em **português**; o `README.md`, os textos de release e as
+mensagens de commit, em inglês.
 
 **Confira no código antes de afirmar**: se algo aqui divergir do repositório, o repositório vale,
 e este arquivo deve ser corrigido.

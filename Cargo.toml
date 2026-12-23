@@ -2,7 +2,7 @@
 name = "tracewipe"
 version = "0.2.0"
 edition = "2024"
-description = "Desinstalador para Windows que também remove as sobras"
+description = "Windows uninstaller that also removes leftovers"
 authors = ["Jeferson G Silva"]
 license = "MIT"
 repository = "https://github.com/jgscode/tracewipe-uninstaller"

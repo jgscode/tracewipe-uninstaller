@@ -2,4 +2,6 @@
 pub mod inventory;
 pub mod protect;
 pub mod remove;
+pub mod scan;
 pub mod sys;
+pub mod uninstall;

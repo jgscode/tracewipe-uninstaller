@@ -248,6 +248,19 @@ fn neighbours(install: &Path, name: &str) -> Vec<PathBuf> {
         .collect()
 }
 
+/// O texto é um caminho, sozinho, igual à pasta ou dentro dela.
+pub fn is_path_in(text: &str, dir: &Path) -> bool {
+    let path = Path::new(text.trim().trim_matches('"'));
+    path.is_absolute() && is_within(path, dir)
+}
+
+/// Subchave que é do programa mesmo sem ter o nome dele: repete o nome da entrada de
+/// desinstalação ou guarda a pasta de instalação.
+fn belongs(key: &RegPath, leaf: &str, uninstall_name: &str, install: Option<&Path>) -> bool {
+    (!uninstall_name.is_empty() && leaf.eq_ignore_ascii_case(uninstall_name))
+        || install.is_some_and(|dir| ["", "InstallLocation"].iter().any(|v| is_path_in(&key.string(v), dir)))
+}
+
 struct Found<'a> {
     list: Vec<Residue>,
     others: &'a [App],
@@ -378,18 +391,30 @@ pub fn scan_at(app: &App, others: &[App], known: Option<(PathBuf, Confidence)>) 
         }
     }
 
+    let install = known.as_ref().map(|(dir, _)| dir.as_path());
+    let uninstall_name = app.key.as_ref().and_then(|k| k.path.rsplit('\\').next()).unwrap_or_default();
     for (hive, wow32) in views() {
         let software = RegPath::new(hive, wow32, "SOFTWARE");
         for sub in software.subkeys() {
             let simple = simplify(&sub);
             if simple == name {
                 found.add(Target::Key(software.child(&sub)), "chave com o nome do programa", Confidence::Medium, hive == Hive::Hkcu);
-            } else if !publisher.is_empty() && simple == publisher {
+            } else {
                 let vendor_key = software.child(&sub);
-                for leaf in vendor_key.subkeys() {
-                    if simplify(&leaf) == name {
-                        found.add(Target::Key(vendor_key.child(&leaf)), "chave do fabricante/programa", Confidence::High, hive == Hive::Hkcu);
+                let same_vendor = !publisher.is_empty() && simple == publisher;
+                let leaves = vendor_key.subkeys();
+                let mut owned = 0;
+                for leaf in &leaves {
+                    let key = vendor_key.child(leaf);
+                    if (same_vendor && simplify(leaf) == name) || belongs(&key, leaf, uninstall_name, install) {
+                        owned += 1;
+                        found.add(Target::Key(key), "chave do fabricante/programa", Confidence::High, hive == Hive::Hkcu);
                     }
+                }
+                // A chave do fabricante sai junto só se não sobrar nada nela nem programa dele instalado.
+                let empty = vendor_key.open(winreg::enums::KEY_READ).is_ok_and(|k| k.enum_values().next().is_none());
+                if same_vendor && owned == 1 && leaves.len() == 1 && empty && !others.iter().any(|a| vendor(&a.publisher) == publisher) {
+                    found.add(Target::Key(vendor_key), "chave do fabricante, sem mais nada dentro", Confidence::Medium, hive == Hive::Hkcu);
                 }
             }
         }
@@ -492,5 +517,15 @@ mod tests {
         assert!(r.risk() == Risk::Low && r.preselected());
         r.keep = true;
         assert!(r.risk() == Risk::High && !r.preselected());
+    }
+
+    #[test]
+    fn recognizes_paths_and_owned_keys() {
+        let dir = Path::new(r"D:\Apps\Exemplo");
+        assert!(is_path_in(r"D:\Apps\Exemplo", dir) && is_path_in("\"d:\\apps\\exemplo\\x.exe\"", dir));
+        assert!(!is_path_in(r"D:\Apps\ExemploPro", dir) && !is_path_in("C:\\a;D:\\Apps\\Exemplo", dir));
+        let key = RegPath::new(Hive::Hkcu, false, r"SOFTWARE\Inexistente");
+        assert!(belongs(&key, "Exemplo (Desktop)", "exemplo (desktop)", None));
+        assert!(!belongs(&key, "Outro", "", Some(dir)));
     }
 }

@@ -29,7 +29,7 @@ foi encontrado e qual o **risco** de removê-lo. Nada é apagado sem você aprov
 | 🔎 **Sobras** | Pastas, registro, serviços, tarefas, atalhos, protocolos, menus de contexto, componentes COM, variáveis e trechos do `PATH` |
 | 👀 **Prévia** | Veja os resíduos antes de desinstalar, sem remover nada |
 | 🚦 **Risco** | Baixo, médio e alto; só o baixo vem marcado, e projetos (`.git`) ficam em "Preservar" |
-| ♻️ **Backup à escolha** | Quarentena restaurável, ponto de restauração do Windows, os dois ou nenhum |
+| ♻️ **Backup à escolha** | Por padrão apaga de vez e libera o espaço; se quiser voltar atrás, quarentena restaurável e/ou ponto de restauração |
 | 🧱 **Bloqueios** | Acha processos, serviços e inicialização que travam a desinstalação e sugere a saída |
 | 🎥 **Instalação monitorada** | Registra o que um instalador cria, direto do menu de botão direito |
 | 🕰️ **Último uso** | Filtra programas parados há muito tempo (estimativa) |
@@ -58,6 +58,7 @@ O build de depuração (`cargo build`) não pede administrador.
 
 - Toda ação destrutiva pede confirmação: **Sim (Enter)** ou **Não (Esc)**.
 - Uma barreira central recusa pastas do Windows, raízes do perfil, junctions e pastas de outros programas.
+- **O padrão da janela é sem backup:** o que for removido não volta. Marque "Quarentena" para poder restaurar.
 - A quarentena só apaga a origem depois de conferir a cópia, e restaurar não sobrescreve nada.
 - Produtos da Microsoft marcados como não removíveis ficam protegidos.
 
@@ -83,7 +84,7 @@ de um plano de varredura e sempre usa a quarentena.
 - Não são tratados: regras de firewall, o valor padrão das extensões (`.ext`), `TypeLib`, `Interface`,
   `AppID`, `RegisteredApplications` nem caminhos de registro escritos com `%VAR%`.
 - O ponto de restauração não recupera documentos nem AppData, e o Windows limita a um por 24 h.
-- Com o backup em "Nenhum", a remoção é definitiva. Com quarentena, o espaço só é liberado quando o
+- Sem backup (o padrão), a remoção é definitiva. Com quarentena, o espaço só é liberado quando o
   backup é excluído.
 - "Marcar todos" não inclui o grupo "Preservar".
 - "Último uso" é uma estimativa pelos registros do Windows. Sem registro não quer dizer sem uso, e o que

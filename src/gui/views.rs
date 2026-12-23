@@ -563,35 +563,34 @@ impl Gui {
         let personal = items.iter().filter(|i| i.1 && i.0.user_data).count();
         let bar = theme::page(ui, egui::Margin { top: theme::BLOCK, ..Default::default() });
         egui::Panel::bottom("acoes").frame(bar).show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                theme::visible_boxes(ui);
-                ui.label(title("Backup:"));
-                ui.radio_value(&mut self.backup, Backup::Quarantine, "Quarentena");
-                ui.radio_value(&mut self.backup, Backup::RestorePoint, "Ponto de restauração");
-                ui.radio_value(&mut self.backup, Backup::Both, "Os dois");
-                ui.radio_value(&mut self.backup, Backup::None, "Nenhum");
-            });
-            match self.backup {
-                Backup::RestorePoint => {
-                    ui.colored_label(
-                        p.warn,
-                        "O ponto de restauração não recupera documentos nem dados em AppData: os arquivos serão apagados de vez.",
-                    );
-                }
-                Backup::None => {
-                    ui.colored_label(p.bad, "Sem backup: nada do que for removido poderá ser recuperado.");
-                }
-                Backup::Quarantine | Backup::Both => {}
-            }
             let (kb, missing) = marked_kb(items, sizes);
-            if count > 0 {
-                let size = format!("{}{}", size_text(kb), if missing { " (ainda medindo…)" } else { "" });
-                ui.label(if self.backup.quarantines() {
-                    format!("Marcados: {size} vão para a quarentena; o espaço só é liberado ao excluir o backup.")
-                } else {
-                    format!("Espaço a liberar: cerca de {size}.")
+            let size = format!("{}{}", size_text(kb), if missing { " (ainda medindo…)" } else { "" });
+            // Num quadro próprio: é a escolha que decide se dá para voltar atrás.
+            card(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(title("Backup (opcional):"));
+                    for (mode, name) in [
+                        (Backup::None, "Sem backup"),
+                        (Backup::Quarantine, "Quarentena"),
+                        (Backup::RestorePoint, "Ponto de restauração"),
+                        (Backup::Both, "Os dois"),
+                    ] {
+                        ui.selectable_value(&mut self.backup, mode, name);
+                    }
                 });
-            }
+                let (color, effect) = match self.backup {
+                    Backup::None => (p.bad, format!("Apaga de vez e libera cerca de {size}. Não há como recuperar.")),
+                    Backup::RestorePoint => (
+                        p.warn,
+                        format!("Libera cerca de {size}. O ponto de restauração não recupera documentos nem AppData."),
+                    ),
+                    Backup::Quarantine | Backup::Both => (
+                        p.good,
+                        format!("Dá para restaurar. {size} só são liberados quando o backup for excluído."),
+                    ),
+                };
+                ui.colored_label(color, effect);
+            });
             ui.horizontal_wrapped(|ui| {
                 if ui.button("Marcar todos").on_hover_text("Os itens de \"Preservar\" são marcados um a um.").clicked() {
                     mark_all(items);
@@ -603,7 +602,10 @@ impl Gui {
                     items.iter_mut().for_each(|i| i.1 = false);
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let text = format!("Remover {count} itens");
+                    let text = match self.backup {
+                        Backup::None => format!("Apagar de vez ({count})"),
+                        _ => format!("Remover {count} itens"),
+                    };
                     if ui.add_enabled_ui(count > 0, |ui| danger(ui, &text, 180.0)).inner.clicked() {
                         let mut text = format!("Remover {count} itens de \"{}\"?", app.name);
                         let kept = endangered(items);

@@ -30,7 +30,8 @@ Não remova nem mude o comportamento destes sem decisão explícita.
 
 - Desinstalação de programas clássicos e da Microsoft Store, remoção forçada e monitor de
   instalação opcional.
-- Backup à escolha: quarentena própria (padrão), ponto de restauração do Windows, os dois ou nenhum.
+- Backup **opcional**: o padrão é sem backup (quem desinstala quer liberar espaço); quarentena, ponto
+  de restauração ou os dois à escolha. A escolha fica em destaque, num quadro, dizendo o efeito.
 - Na tela de resíduos: "Marcar todos" e o espaço ocupado por cada arquivo ou pasta.
 - Detectar o que impede a desinstalação e sugerir soluções (encerrar processo, desativar
   inicialização, reiniciar e tentar de novo).
@@ -66,7 +67,7 @@ Até 2026-12-23. O detalhe de cada item está no `git log`.
 | Proteção | produtos da Microsoft não removíveis bloqueados; Edge sem entrada duplicada | `a742560`, `c419d69` |
 | Risco | baixo/médio/alto; grupo "Preservar" para projetos e pastas vizinhas | `d0acf59`, `43810ae` |
 | Sobras | chaves de fabricante, protocolos, tipos de arquivo, menus de contexto, CLSID, variáveis de ambiente e trechos do `PATH` | `907c2cd`, `68b2ff8`, `4163295`, `fbe04eb` |
-| Backup "Nenhum" | apaga de vez, com aviso na tela e na confirmação; só na janela | `dcb0f70` |
+| Backup "Nenhum" | padrão da janela; apaga de vez, com aviso na tela, no botão e na confirmação | `dcb0f70` |
 | Marcar todos | marca todos os resíduos, menos o grupo "Preservar" e pastas que o contêm | `9201d52` |
 | Espaço | tamanho de cada arquivo ou pasta, medido em segundo plano, e total dos marcados | 2026-12-23 |
 | Último uso | estimativa por UserAssist, Prefetch e processos abertos; filtro, coluna e detalhe | `c5b72b5`, 2026-12-23 |

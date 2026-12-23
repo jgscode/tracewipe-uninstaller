@@ -305,7 +305,7 @@ impl Gui {
             selected: None,
             blockers: Vec::new(),
             leftovers: None,
-            backup: Backup::Quarantine,
+            backup: Backup::None,
             backups: Vec::new(),
             monitor_name: String::new(),
             monitor_job: None,

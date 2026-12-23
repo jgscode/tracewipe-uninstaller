@@ -1,4 +1,4 @@
-//! Núcleo do LimpaTotal, compartilhado pela janela gráfica e pelo servidor MCP.
+//! Núcleo do TraceWipe, compartilhado pela janela gráfica e pelo servidor MCP.
 pub mod blockers;
 pub mod features;
 pub mod inventory;

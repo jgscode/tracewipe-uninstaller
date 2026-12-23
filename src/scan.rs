@@ -526,7 +526,7 @@ mod tests {
 
     #[test]
     fn neighbour_folders_are_listed_and_kept() {
-        let base = std::env::temp_dir().join(format!("limpatotal-vizinhas-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("tracewipe-vizinhas-{}", std::process::id()));
         let install = base.join("Exemplo");
         for dir in ["Exemplo", "KitExemploSetup", "Outro"] {
             fs::create_dir_all(base.join(dir)).unwrap();

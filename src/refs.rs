@@ -64,14 +64,14 @@ mod tests {
         for name in ["Path", "TEMP", "ComSpec", "ProgramFiles(x86)"] {
             assert!(protect::check_value(&machine, name).is_err(), "{name}");
         }
-        assert!(protect::check_value(&user, "LIMPATOTAL_INEXISTENTE").is_ok());
+        assert!(protect::check_value(&user, "TRACEWIPE_INEXISTENTE").is_ok());
         assert!(protect::check_path_entry(&user, "Path", r"C:\Windows\System32").is_err());
         assert!(protect::check_path_entry(&user, "Path", r"D:\Apps\Exemplo").is_ok());
     }
 
     #[test]
     fn finds_and_guards_only_narrow_shapes() {
-        let name = format!("limpatotal-teste-{}", std::process::id());
+        let name = format!("tracewipe-teste-{}", std::process::id());
         let dir = std::env::temp_dir().join(&name);
         let root = RegPath::new(Hive::Hkcu, false, r"SOFTWARE\Classes");
         let protocol = root.child(&name);

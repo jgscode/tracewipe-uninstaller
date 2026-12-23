@@ -1,7 +1,7 @@
 //! Filtros da lista de programas, todos num só menu. Um filtro novo é um campo em `Filters`, sua
 //! regra em `matches`, sua etiqueta em `chips` e uma seção em `menu`.
 use eframe::egui::{self, RichText};
-use limpatotal::inventory::{br_date, date_of};
+use tracewipe::inventory::{br_date, date_of};
 use std::time::{Duration, SystemTime};
 
 /// "17/03/2026"

@@ -2,11 +2,13 @@
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-const RESUME_TASK: &str = "LimpaTotalRetomar";
+/// Nome anterior do app: a pasta de dados dele ainda pode guardar backups.
+pub const LEGACY_NAME: &str = "LimpaTotal";
+const RESUME_TASK: &str = "TraceWipeRetomar";
 
 pub fn env_path(name: &str) -> Option<PathBuf> {
     std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from)
@@ -55,11 +57,10 @@ pub fn is_admin() -> bool {
 /// que seria restaurado com privilégios. Sem elevação: no perfil do próprio usuário.
 pub fn data_dir() -> Result<PathBuf, String> {
     let var = if is_admin() { "ProgramFiles" } else { "LOCALAPPDATA" };
-    let dir = env_path(var)
-        .ok_or_else(|| format!("variável {var} ausente"))?
-        .join("LimpaTotal")
-        .join("dados");
-    if !dir.exists() {
+    let base = env_path(var).ok_or_else(|| format!("variável {var} ausente"))?;
+    let dir = base.join("TraceWipe").join("dados");
+    let migrated = migrate(&base, &dir)?;
+    if migrated || !dir.exists() {
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         if is_admin() {
             let mut c = system_exe("icacls.exe");
@@ -73,6 +74,22 @@ pub fn data_dir() -> Result<PathBuf, String> {
         }
     }
     Ok(dir)
+}
+
+/// Traz os dados gravados com o nome antigo. Se não der para mover, é erro: abrir uma pasta vazia
+/// faria os backups parecerem perdidos.
+fn migrate(base: &Path, dir: &Path) -> Result<bool, String> {
+    let old = base.join(LEGACY_NAME).join("dados");
+    if dir.exists() || !old.is_dir() {
+        return Ok(false);
+    }
+    let parent = dir.parent().ok_or("pasta de dados sem pai")?;
+    std::fs::create_dir_all(parent).and_then(|()| std::fs::rename(&old, dir)).map_err(|e| {
+        format!("os dados em {} não puderam ser movidos para {}: {e}", old.display(), dir.display())
+    })?;
+    // Só sai se tiver ficado vazia.
+    let _ = std::fs::remove_dir(base.join(LEGACY_NAME));
+    Ok(true)
 }
 
 /// Cria um ponto de restauração e confirma que ele existe. O Windows pode ignorar o pedido
@@ -107,7 +124,7 @@ pub fn reboot_and_resume(app_id: &str) -> Result<(), String> {
         .arg(format!("\"{}\" --retomar", exe.display()));
     run(task)?;
     let mut shutdown = system_exe("shutdown.exe");
-    shutdown.args(["/r", "/t", "30", "/c", "LimpaTotal: reiniciando para concluir a desinstalação"]);
+    shutdown.args(["/r", "/t", "30", "/c", "TraceWipe: reiniciando para concluir a desinstalação"]);
     run(shutdown).map(drop)
 }
 
@@ -120,4 +137,24 @@ pub fn take_pending() -> Option<String> {
     task.args(["/Delete", "/F", "/TN", RESUME_TASK]);
     let _ = run(task);
     Some(id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn moves_data_saved_under_the_old_name_once() {
+        let base = std::env::temp_dir().join(format!("tracewipe-migra-{}", std::process::id()));
+        let (old, new) = (base.join(LEGACY_NAME).join("dados"), base.join("TraceWipe").join("dados"));
+        assert_eq!(migrate(&base, &new), Ok(false));
+        std::fs::create_dir_all(old.join("quarentena")).unwrap();
+        std::fs::write(old.join("quarentena").join("item"), "x").unwrap();
+        assert_eq!(migrate(&base, &new), Ok(true));
+        assert!(new.join("quarentena").join("item").is_file() && !base.join(LEGACY_NAME).exists());
+        // Com a pasta nova já existindo, nada é sobrescrito.
+        std::fs::create_dir_all(&old).unwrap();
+        assert_eq!(migrate(&base, &new), Ok(false));
+        std::fs::remove_dir_all(base).unwrap();
+    }
 }

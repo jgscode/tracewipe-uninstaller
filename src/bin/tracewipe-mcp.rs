@@ -1,4 +1,4 @@
-use limpatotal::{mcp::Server, sys};
+use tracewipe::{mcp::Server, sys};
 use std::io::{BufRead, Write};
 
 fn main() -> Result<(), String> {

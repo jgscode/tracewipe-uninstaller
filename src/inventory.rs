@@ -121,6 +121,9 @@ pub struct App {
 impl App {
     /// Vale para tudo que desinstala ou apaga o programa: janela e agentes.
     pub fn ensure_removable(&self) -> Result<(), String> {
+        if self.is_this_app() {
+            return Err("Desinstale o TraceWipe pelas Configurações do Windows.".into());
+        }
         if self.protected {
             return Err(format!("{} é protegido pelo Windows e não pode ser removido por aqui.", self.name));
         }
@@ -174,7 +177,16 @@ impl Field {
     }
 }
 
+/// Identificador fixo do instalador (`installer/tracewipe.iss`).
+pub const APP_ID: &str = "{8F1C6B2E-4A57-4E0B-9C3D-7A2B5E91D4C6}";
+
 impl App {
+    /// A própria instalação do TraceWipe, que não se desinstala por dentro.
+    pub fn is_this_app(&self) -> bool {
+        let own = format!("{APP_ID}_is1");
+        self.key.as_ref().is_some_and(|k| k.path.rsplit('\\').next().is_some_and(|n| n.eq_ignore_ascii_case(&own)))
+    }
+
     /// Data como se lê aqui: DD/MM/AAAA.
     pub fn date_br(&self) -> String {
         br_date(&self.install_date)
@@ -308,8 +320,9 @@ pub fn classic_apps() -> Vec<App> {
                 date_estimated,
                 // Cada instalador grava o próprio `NoRemove`: só nos da Microsoft ele bloqueia,
                 // senão programas de terceiros ficariam sem como sair.
-                protected: k.get_value::<u32, _>("NoRemove").unwrap_or(0) == 1
-                    && get("Publisher") == "Microsoft Corporation",
+                protected: key.path.ends_with(&format!("{APP_ID}_is1"))
+                    || (k.get_value::<u32, _>("NoRemove").unwrap_or(0) == 1
+                        && get("Publisher") == "Microsoft Corporation"),
                 uninstall_command: get("UninstallString"),
                 key: Some(key),
                 package: String::new(),
@@ -460,6 +473,14 @@ mod tests {
         assert!(app.matches(Field::Date, "22/12"));
         assert!(!app.matches(Field::Name, "empresa"));
         assert!(app.matches(Field::Name, "  "));
+    }
+
+    #[test]
+    fn never_removes_its_own_installation() {
+        let key = |name: &str| Some(RegPath::new(Hive::Hklm, false, format!(r"{UNINSTALL}\{name}")));
+        let own = App { key: key(&format!("{APP_ID}_is1")), ..App::default() };
+        assert!(own.ensure_removable().is_err());
+        assert!(App { key: key("Outro"), ..App::default() }.ensure_removable().is_ok());
     }
 
     #[test]

@@ -3,7 +3,9 @@ use crate::inventory::{Hive, RegPath};
 use std::path::Path;
 
 
-const VERB: &str = "LimpaTotal.Monitorar";
+const VERB: &str = "TraceWipe.Monitorar";
+/// Verbo gravado com o nome anterior; é retirado quando o atual é ligado ou desligado.
+const LEGACY_VERB: &str = "LimpaTotal.Monitorar";
 
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub enum State {
@@ -56,12 +58,15 @@ fn state_of(exe: &Path, verb: &str) -> State {
 }
 
 pub fn state(exe: &Path) -> State {
-    state_of(exe, VERB)
+    match state_of(exe, VERB) {
+        State::Off if state_of(exe, LEGACY_VERB) != State::Off => State::Stale,
+        state => state,
+    }
 }
 
 pub fn set_enabled(exe: &Path, enabled: bool) -> Result<(), String> {
     let result = if enabled { register(exe, VERB) } else { unregister(VERB) };
-    result.map_err(|e| format!("menu de contexto: {e}"))
+    result.and_then(|()| unregister(LEGACY_VERB)).map_err(|e| format!("menu de contexto: {e}"))
 }
 
 #[cfg(test)]
@@ -71,8 +76,8 @@ mod tests {
 
     #[test]
     fn registers_and_removes_context_menu() {
-        let verb = format!("LimpaTotalTeste{}", std::process::id());
-        let exe = Path::new(r"C:\Pasta Com Espaço\limpatotal.exe");
+        let verb = format!("TraceWipeTeste{}", std::process::id());
+        let exe = Path::new(r"C:\Pasta Com Espaço\tracewipe.exe");
         assert_eq!(state_of(exe, &verb), State::Off);
         register(exe, &verb).unwrap();
         assert_eq!(state_of(exe, &verb), State::On);

@@ -284,7 +284,7 @@ mod tests {
 
     #[test]
     fn a_prefetch_name_shared_by_two_programs_dates_neither() {
-        let base = std::env::temp_dir().join(format!("limpatotal-uso-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("tracewipe-uso-{}", std::process::id()));
         let app = |id: &str, files: &[&str]| {
             let dir = base.join(id);
             std::fs::create_dir_all(&dir).unwrap();

@@ -66,7 +66,7 @@ pub fn install(ctx: &egui::Context) {
 /// Usa as fontes do próprio Windows. Sem elas, ficam as padrão do egui.
 fn install_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
-    let dir = limpatotal::sys::windir().join("Fonts");
+    let dir = tracewipe::sys::windir().join("Fonts");
     let mut add = |name: &str, files: &[&str]| {
         let data = files.iter().find_map(|file| std::fs::read(dir.join(file)).ok())?;
         fonts.font_data.insert(name.to_owned(), Arc::new(egui::FontData::from_owned(data)));

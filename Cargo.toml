@@ -1,7 +1,12 @@
 [package]
-name = "limpatotal"
+name = "tracewipe"
 version = "0.1.0"
 edition = "2024"
+description = "Desinstalador para Windows que também remove as sobras"
+authors = ["Jeferson G Silva"]
+license = "MIT"
+repository = "https://github.com/jgscode/tracewipe-uninstaller"
+publish = false
 
 [dependencies]
 eframe = "0.38.1"

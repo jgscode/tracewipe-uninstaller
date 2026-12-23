@@ -4,12 +4,12 @@ use super::theme::{self, badge, card, danger, empty_state, primary, title};
 use super::{Gui, Leftovers, Pending, RowAction, SortBy, Tab, endangered, mark_all, mark_recommended, marked_kb, size_text, sort_apps, web_url};
 use eframe::egui::{self, RichText, vec2};
 use egui_extras::{Column, TableBuilder};
-use limpatotal::blockers::Action;
-use limpatotal::features::{Feature, State};
-use limpatotal::inventory::{App, Field, Source};
-use limpatotal::remove::{self, Backup, Target};
-use limpatotal::scan::{Residue, Risk};
-use limpatotal::{monitor, shell};
+use tracewipe::blockers::Action;
+use tracewipe::features::{Feature, State};
+use tracewipe::inventory::{App, Field, Source};
+use tracewipe::remove::{self, Backup, Target};
+use tracewipe::scan::{Residue, Risk};
+use tracewipe::{monitor, shell};
 use std::path::PathBuf;
 use std::time::SystemTime;
 use std::collections::HashMap;
@@ -49,7 +49,8 @@ fn row_menu(ui: &mut egui::Ui, app: &App, chosen: &mut Option<(RowAction, App)>)
     };
     ui.label(title(&app.name));
     if app.protected {
-        ui.label(RichText::new("Protegido pelo Windows").small().weak());
+        let why = if app.is_this_app() { "Este é o próprio TraceWipe" } else { "Protegido pelo Windows" };
+        ui.label(RichText::new(why).small().weak());
     }
     ui.separator();
     item(ui, "Ver detalhes", RowAction::Details);
@@ -159,7 +160,11 @@ impl Gui {
         }
         ui.add_space(4.0);
 
-        if app.protected {
+        if app.is_this_app() {
+            card(ui, |ui| {
+                ui.label("Este é o próprio TraceWipe. Para desinstalá-lo, use as Configurações do Windows.");
+            });
+        } else if app.protected {
             card(ui, |ui| {
                 badge(ui, "Protegido pelo Windows", theme::palette(ui.visuals().dark_mode).warn);
                 ui.label("Faz parte do Windows e está marcado como não removível. Removê-lo à força pode quebrar outras funções.");
@@ -190,7 +195,7 @@ impl Gui {
                     self.check_blockers(&ctx, app.clone());
                 }
                 if ui.button("Reiniciar e tentar de novo").clicked() {
-                    let text = "Reiniciar o computador em 30 s e reabrir o LimpaTotal no próximo logon? Salve seu trabalho antes.";
+                    let text = "Reiniciar o computador em 30 s e reabrir o TraceWipe no próximo logon? Salve seu trabalho antes.";
                     self.confirm = Some((text.into(), Pending::Reboot(app.id.clone())));
                 }
                 if app.source != Source::Store
@@ -715,7 +720,7 @@ impl Gui {
 
         card(ui, |ui| {
             ui.label(title("Escolher um instalador"));
-            ui.label(RichText::new("O LimpaTotal executa o arquivo e registra o que for criado.").weak());
+            ui.label(RichText::new("O TraceWipe executa o arquivo e registra o que for criado.").weak());
             let idle = self.monitor_job.is_none() && !running;
             let button = ui.add_enabled_ui(idle, |ui| primary(ui, "Selecionar instalador e monitorar…", 280.0));
             if button.inner.clicked() {
@@ -738,7 +743,7 @@ impl Gui {
             let (status, color, button, enable) = match shell::state(&exe) {
                 shell::State::Off => ("Desativado", ui.visuals().weak_text_color(), "Ativar \"Instalação Monitorada\"", true),
                 shell::State::On => ("Ativado para .exe e .msi", p.good, "Desativar", false),
-                shell::State::Stale => ("Aponta para outra cópia do LimpaTotal", p.warn, "Atualizar para esta cópia", true),
+                shell::State::Stale => ("Aponta para outra cópia do TraceWipe", p.warn, "Atualizar para esta cópia", true),
             };
             badge(ui, status, color);
             if ui.button(button).clicked()

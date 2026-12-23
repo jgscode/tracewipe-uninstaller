@@ -353,7 +353,7 @@ pub fn remove(
     label: &str,
 ) -> Result<Vec<String>, String> {
     if mode.restore_point() {
-        sys::create_restore_point(&format!("LimpaTotal {label}"))?;
+        sys::create_restore_point(&format!("TraceWipe {label}"))?;
     }
     let mut session = mode.quarantines().then(|| Session::new(root, label)).transpose()?;
     let log = targets
@@ -538,14 +538,14 @@ mod tests {
         fs::create_dir_all(app.join("sub")).unwrap();
         fs::write(app.join("sub").join("a.txt"), "conteudo").unwrap();
 
-        let key = RegPath::new(Hive::Hkcu, false, format!(r"SOFTWARE\LimpaTotalTeste{id}"));
+        let key = RegPath::new(Hive::Hkcu, false, format!(r"SOFTWARE\TraceWipeTeste{id}"));
         let (handle, _) = key.root().create_subkey_with_flags(&key.path, KEY_ALL_ACCESS).unwrap();
         handle.set_value("nome", &"valor").unwrap();
         handle.create_subkey("filho").unwrap().0.set_value("n", &7u32).unwrap();
         drop(handle);
 
         let run = RegPath::new(Hive::Hkcu, false, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run");
-        let value = format!("LimpaTotalTeste{id}");
+        let value = format!("TraceWipeTeste{id}");
         run.open(KEY_SET_VALUE).unwrap().set_value(&value, &"inofensivo.exe").unwrap();
 
         let targets = [
@@ -576,7 +576,7 @@ mod tests {
     #[test]
     fn without_backup_deletes_and_keeps_nothing() {
         assert!(!Backup::None.quarantines() && !Backup::None.restore_point());
-        let base = std::env::temp_dir().join(format!("limpatotal-sem-backup-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("tracewipe-sem-backup-{}", std::process::id()));
         let (folder, data) = (base.join("App"), base.join("dados"));
         fs::create_dir_all(&folder).unwrap();
         fs::write(folder.join("a.txt"), "x").unwrap();
@@ -594,12 +594,12 @@ mod tests {
         assert_eq!(with_entry(r"C:\b;d:\app\", r"D:\App"), None);
 
         // Variável de teste própria: o `PATH` verdadeiro nunca é escrito aqui.
-        let name = format!("LIMPATOTAL_TESTE_{}", std::process::id());
+        let name = format!("TRACEWIPE_TESTE_{}", std::process::id());
         let key = protect::environment_keys()[0].clone();
         let handle = key.open(KEY_READ | KEY_SET_VALUE).unwrap();
-        set_text(&handle, &name, REG_EXPAND_SZ, r"%SystemRoot%;D:\LimpaTotalTeste").unwrap();
+        set_text(&handle, &name, REG_EXPAND_SZ, r"%SystemRoot%;D:\TraceWipeTeste").unwrap();
         let root = std::env::temp_dir().join(&name);
-        let target = Target::PathEntry { key: key.clone(), name: name.clone(), entry: r"D:\LimpaTotalTeste".into() };
+        let target = Target::PathEntry { key: key.clone(), name: name.clone(), entry: r"D:\TraceWipeTeste".into() };
         let log = remove(std::slice::from_ref(&target), &[], Backup::Quarantine, &root, "teste").unwrap();
         let after = handle.get_raw_value(&name).unwrap();
         let text: String = handle.get_value(&name).unwrap();
@@ -610,6 +610,6 @@ mod tests {
 
         assert!(log[0].starts_with("OK"), "{log:?} {restored:?}");
         assert!(after.vtype == REG_EXPAND_SZ && text == "%SystemRoot%", "{text}");
-        assert_eq!(back, r"%SystemRoot%;D:\LimpaTotalTeste");
+        assert_eq!(back, r"%SystemRoot%;D:\TraceWipeTeste");
     }
 }

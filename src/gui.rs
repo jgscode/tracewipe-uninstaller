@@ -1,15 +1,15 @@
-//! Janela do LimpaTotal. Tudo que demora roda em outra thread e devolve uma atualização de estado.
+//! Janela do TraceWipe. Tudo que demora roda em outra thread e devolve uma atualização de estado.
 mod filters;
 mod theme;
 mod views;
 
 use eframe::egui;
-use limpatotal::blockers::{self, Action, Blocker};
-use limpatotal::features::{self, Feature};
-use limpatotal::inventory::{self, App, Field, Source};
-use limpatotal::remove::{self, Backup, Target};
-use limpatotal::scan::{self, Residue, Risk};
-use limpatotal::{media, monitor, protect, sys, uninstall, usage};
+use tracewipe::blockers::{self, Action, Blocker};
+use tracewipe::features::{self, Feature};
+use tracewipe::inventory::{self, App, Field, Source};
+use tracewipe::remove::{self, Backup, Target};
+use tracewipe::scan::{self, Residue, Risk};
+use tracewipe::{media, monitor, protect, sys, uninstall, usage};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
@@ -257,6 +257,7 @@ pub struct Gui {
     features: Option<Vec<Feature>>,
     filter: String,
     field: Field,
+    about: bool,
     filters: filters::Filters,
     /// `None` enquanto os registros de uso são lidos.
     usage: Option<Usage>,
@@ -295,6 +296,7 @@ impl Gui {
             features: None,
             filter: String::new(),
             field: Field::All,
+            about: false,
             filters: filters::Filters::default(),
             usage: None,
             icons: HashMap::new(),
@@ -810,6 +812,10 @@ impl eframe::App for Gui {
             });
         }
 
+        if self.about {
+            self.about_dialog(&ctx);
+        }
+
         if let Some((text, pending)) = self.confirm.clone() {
             let frame = egui::Frame::popup(&ctx.global_style()).inner_margin(egui::Margin::same(24));
             let modal = egui::Modal::new(egui::Id::unique("confirmar")).frame(frame).show(&ctx, |ui| {
@@ -841,11 +847,44 @@ impl eframe::App for Gui {
 }
 
 impl Gui {
+    /// Os dados vêm do `Cargo.toml`; campo vazio não aparece.
+    fn about_dialog(&mut self, ctx: &egui::Context) {
+        let frame = egui::Frame::popup(&ctx.global_style()).inner_margin(egui::Margin::same(24));
+        let modal = egui::Modal::new(egui::Id::unique("sobre")).frame(frame).show(ctx, |ui| {
+            ui.set_width(380.0);
+            ui.label(theme::title(concat!("TraceWipe ", env!("CARGO_PKG_VERSION"))).size(20.0));
+            ui.label("Desinstalador para Windows que também procura o que o desinstalador deixa para trás.");
+            ui.add_space(f32::from(theme::BLOCK));
+            for (label, value) in [("Autor", env!("CARGO_PKG_AUTHORS")), ("Licença", env!("CARGO_PKG_LICENSE"))] {
+                if !value.is_empty() {
+                    ui.label(format!("{label}: {value}"));
+                }
+            }
+            let repository = env!("CARGO_PKG_REPOSITORY");
+            if web_url(repository) && ui.link(repository).clicked() {
+                self.open_in_explorer(repository);
+            }
+            ui.add_space(f32::from(theme::BLOCK));
+            let note = "Nem todo rastro é encontrado: revise cada item antes de remover. \
+                        Fornecido como está, sem garantia.";
+            ui.label(egui::RichText::new(note).small().weak());
+            if let Ok(root) = &self.root {
+                let data = format!("Backups e monitoramentos: {}", root.display());
+                ui.add(egui::Label::new(egui::RichText::new(data).small().weak()).wrap());
+            }
+            ui.add_space(f32::from(theme::BLOCK));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.button("Fechar").clicked()).inner
+        });
+        if modal.inner || modal.should_close() {
+            self.about = false;
+        }
+    }
+
     /// Abas principais e, dentro de "App", as categorias.
     fn navigation(&mut self, ui: &mut egui::Ui) {
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            ui.label(theme::title("LimpaTotal").size(17.0));
+            ui.label(theme::title("TraceWipe").size(17.0));
             ui.add_space(16.0);
             let leftovers = match &self.leftovers {
                 Some(l) if !l.items.is_empty() => format!("Resíduos ({})", l.items.len()),
@@ -865,6 +904,11 @@ impl Gui {
                     self.switch_tab(tab);
                 }
             }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("Sobre").clicked() {
+                    self.about = true;
+                }
+            });
         });
         if self.tab.is_category() {
             ui.horizontal(|ui| {
@@ -929,7 +973,7 @@ impl Gui {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use limpatotal::scan::Confidence;
+    use tracewipe::scan::Confidence;
 
     fn key(key: egui::Key, repeat: bool) -> egui::Event {
         egui::Event::Key { key, physical_key: None, pressed: true, repeat, modifiers: egui::Modifiers::NONE }

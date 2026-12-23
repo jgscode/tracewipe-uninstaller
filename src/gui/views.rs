@@ -708,7 +708,7 @@ fn residue_list(ui: &mut egui::Ui, items: &mut [(Residue, bool)], editable: bool
                 group == match r.target {
                     _ if r.risk() == Risk::High => 0,
                     Target::Path(_) => 1,
-                    Target::Key(_) | Target::Value { .. } => 2,
+                    Target::Key(_) | Target::Value { .. } | Target::PathEntry { .. } => 2,
                     Target::Service(_) => 3,
                     Target::Task(_) => 4,
                 }

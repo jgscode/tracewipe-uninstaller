@@ -202,8 +202,44 @@ pub fn check_key(key: &RegPath, others: &[App]) -> Result<(), String> {
     Ok(())
 }
 
-/// Valores isolados só podem ser removidos das listas de inicialização.
+/// Onde o Windows guarda as variáveis de ambiente do usuário e da máquina.
+pub fn environment_keys() -> [RegPath; 2] {
+    [
+        RegPath::new(Hive::Hkcu, false, "Environment"),
+        RegPath::new(Hive::Hklm, false, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"),
+    ]
+}
+
+/// Variáveis que o Windows usa: nunca saem inteiras, mesmo que apontem para um programa.
+fn system_variable(name: &str) -> bool {
+    const NAMES: [&str; 18] = [
+        "path", "pathext", "comspec", "temp", "tmp", "psmodulepath", "windir", "systemroot", "systemdrive", "os",
+        "programdata", "appdata", "localappdata", "userprofile", "homepath", "public", "allusersprofile", "driverdata",
+    ];
+    let name = name.to_lowercase();
+    NAMES.contains(&name.as_str()) || name.starts_with("programfiles") || name.starts_with("commonprogram")
+}
+
+fn is_environment(key: &RegPath) -> bool {
+    environment_keys().iter().any(|k| k.hive == key.hive && k.path.eq_ignore_ascii_case(&key.path))
+}
+
+/// Trecho de uma lista (como o `PATH`): a variável fica, sai só a pasta do programa.
+pub fn check_path_entry(key: &RegPath, name: &str, entry: &str) -> Result<(), String> {
+    let dir = Path::new(entry.trim().trim_matches('"'));
+    if !is_environment(key) || name.is_empty() || entry.contains(';') || !dir.is_absolute() || is_within(dir, &windir())
+    {
+        return Err(format!("{key} [{name}] {entry}: entrada protegida"));
+    }
+    Ok(())
+}
+
+/// Valores isolados: as listas de inicialização e variáveis de ambiente de um programa.
 pub fn check_value(key: &RegPath, name: &str) -> Result<(), String> {
+    // Uma variável inteira só sai se guardar um único caminho.
+    if is_environment(key) && !name.is_empty() && !system_variable(name) && !key.string(name).contains(';') {
+        return Ok(());
+    }
     let base = r"software\microsoft\windows\currentversion\run";
     let lower = key.path.to_lowercase();
     if name.is_empty() || (lower != base && lower != format!("{base}once")) {

@@ -218,6 +218,9 @@ pub fn removable(target: &Target, others: &[App]) -> bool {
                 && key.open(winreg::enums::KEY_READ).is_ok_and(|k| k.get_raw_value(name).is_ok())
         }
         Target::Service(n) => protect::check_service(n).is_ok(),
+        Target::PathEntry { key, name, entry } => {
+            protect::check_path_entry(key, name, entry).is_ok() && key.string(name).contains(entry.as_str())
+        }
         Target::Task(n) => {
             protect::check_task(n).is_ok() && windir().join(r"System32\Tasks").join(n.trim_start_matches('\\')).is_file()
         }
@@ -325,6 +328,9 @@ pub fn scan_at(app: &App, others: &[App], known: Option<(PathBuf, Confidence)>) 
         for key in crate::refs::classes(dir) {
             found.add(Target::Key(key), "registro que executa um arquivo do programa", Confidence::Medium, false);
         }
+        for target in crate::refs::environment(dir) {
+            found.add(target, "variável de ambiente que aponta para o programa", Confidence::Medium, false);
+        }
         for target in autostart(dir) {
             found.add(target, "aponta para a pasta de instalação", confidence, false);
         }
@@ -399,6 +405,10 @@ pub fn scan_at(app: &App, others: &[App], known: Option<(PathBuf, Confidence)>) 
     for (hive, wow32) in views() {
         let software = RegPath::new(hive, wow32, "SOFTWARE");
         for sub in software.subkeys() {
+            // `Classes` tem regras próprias em `refs`, sempre desmarcadas.
+            if sub.eq_ignore_ascii_case("classes") {
+                continue;
+            }
             let simple = simplify(&sub);
             if simple == name {
                 found.add(Target::Key(software.child(&sub)), "chave com o nome do programa", Confidence::Medium, hive == Hive::Hkcu);

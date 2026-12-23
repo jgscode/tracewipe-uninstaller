@@ -17,6 +17,8 @@ pub enum Target {
     Value { key: RegPath, name: String },
     Service(String),
     Task(String),
+    /// Uma pasta dentro de uma variável em lista, como o `PATH`.
+    PathEntry { key: RegPath, name: String, entry: String },
 }
 
 impl std::fmt::Display for Target {
@@ -27,6 +29,7 @@ impl std::fmt::Display for Target {
             Target::Value { key, name } => write!(f, "{key} [{name}]"),
             Target::Service(s) => write!(f, "Serviço: {s}"),
             Target::Task(t) => write!(f, "Tarefa agendada: {t}"),
+            Target::PathEntry { key, name, entry } => write!(f, "{key} [{name}] → entrada {entry}"),
         }
     }
 }
@@ -56,6 +59,45 @@ fn reg_type(n: u32) -> RegType {
         .into_iter()
         .find(|t| t.clone() as u32 == n)
         .unwrap_or(REG_NONE)
+}
+
+fn same_entry(a: &str, b: &str) -> bool {
+    let norm = |s: &str| protect::norm(Path::new(s.trim().trim_matches('"')));
+    norm(a) == norm(b)
+}
+
+/// A lista sem a pasta, com os outros trechos intactos. `None` se ela não estiver lá.
+fn without_entry(list: &str, entry: &str) -> Option<String> {
+    let kept: Vec<&str> = list.split(';').filter(|s| s.trim().is_empty() || !same_entry(s, entry)).collect();
+    (kept.len() < list.split(';').count()).then(|| kept.join(";"))
+}
+
+/// A lista com a pasta no fim. `None` se ela já estiver lá.
+fn with_entry(list: &str, entry: &str) -> Option<String> {
+    if list.split(';').any(|s| same_entry(s, entry)) {
+        return None;
+    }
+    let list = list.trim_end_matches(';');
+    Some(if list.is_empty() { entry.to_string() } else { format!("{list};{entry}") })
+}
+
+/// Regrava o texto no tipo original: trocar `REG_EXPAND_SZ` por `REG_SZ` quebraria os `%VAR%`.
+fn set_text(key: &RegKey, name: &str, vtype: RegType, text: &str) -> io::Result<()> {
+    let bytes: Vec<u8> = text.encode_utf16().chain(Some(0)).flat_map(u16::to_le_bytes).collect();
+    key.set_raw_value(name, &RegValue { bytes: bytes.into(), vtype })
+}
+
+/// Avisa os programas abertos de que as variáveis mudaram.
+fn announce_environment() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    let text = sys::wide("Environment");
+    unsafe {
+        SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, text.as_ptr() as isize, SMTO_ABORTIFHUNG, 2000, std::ptr::null_mut());
+    }
+}
+
+fn touches_environment(key: &RegPath) -> bool {
+    protect::environment_keys().iter().any(|k| k.hive == key.hive && k.path.eq_ignore_ascii_case(&key.path))
 }
 
 fn export(key: &RegKey, view: u32) -> io::Result<RegTree> {
@@ -97,6 +139,7 @@ pub enum Entry {
     /// Inicialização desativada: restaurar reativa.
     TaskDisabled { name: String },
     ServiceDisabled { name: String, start: u32 },
+    PathEntry { key: RegPath, name: String, entry: String },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -245,6 +288,19 @@ fn remove_one(target: &Target, others: &[App], session: &mut Option<Session>) ->
             handle.delete_value(name).map_err(e)?;
             Ok("removido".into())
         }
+        Target::PathEntry { key, name, entry } => {
+            protect::check_path_entry(key, name, entry)?;
+            let handle = key.open(KEY_READ | KEY_SET_VALUE).map_err(e)?;
+            // Lê de novo agora: a lista pode ter mudado desde a varredura.
+            let value = handle.get_raw_value(name).map_err(e)?;
+            let text: String = handle.get_value(name).map_err(e)?;
+            let Some(rest) = without_entry(&text, entry) else { return Ok("já não existia".into()) };
+            if let Some(s) = session {
+                s.record(Entry::PathEntry { key: key.clone(), name: name.clone(), entry: entry.clone() })?;
+            }
+            set_text(&handle, name, value.vtype, &rest).map_err(e)?;
+            Ok("entrada removida".into())
+        }
         Target::Service(name) => {
             protect::check_service(name)?;
             if let Some(s) = session {
@@ -294,13 +350,17 @@ pub fn remove(
         sys::create_restore_point(&format!("LimpaTotal {label}"))?;
     }
     let mut session = mode.quarantines().then(|| Session::new(root, label)).transpose()?;
-    Ok(targets
+    let log = targets
         .iter()
         .map(|t| match remove_one(t, others, &mut session) {
             Ok(msg) => format!("OK    {t}: {msg}"),
             Err(msg) => format!("FALHA {t}: {msg}"),
         })
-        .collect())
+        .collect();
+    if targets.iter().any(|t| matches!(t, Target::Value { key, .. } | Target::PathEntry { key, .. } if touches_environment(key))) {
+        announce_environment();
+    }
+    Ok(log)
 }
 
 /// Desativa uma tarefa ou serviço registrando como estava.
@@ -405,6 +465,15 @@ fn restore_entry(entry: &Entry, dir: &Path) -> Result<String, String> {
             set_raw(&handle, name, *vtype, bytes).map_err(e)?;
             Ok(format!("{key} [{name}]"))
         }
+        Entry::PathEntry { key, name, entry } => {
+            let handle = key.open(KEY_READ | KEY_SET_VALUE).map_err(e)?;
+            let vtype = handle.get_raw_value(name).map_or(REG_EXPAND_SZ, |v| v.vtype);
+            let text: String = handle.get_value(name).unwrap_or_default();
+            if let Some(list) = with_entry(&text, entry) {
+                set_text(&handle, name, vtype, &list).map_err(e)?;
+            }
+            Ok(format!("{key} [{name}] {entry}"))
+        }
         Entry::Task { name, stored } => {
             let mut c = system_exe("schtasks.exe");
             c.args(["/Create", "/TN", name, "/XML"]).arg(dir.join(stored));
@@ -427,7 +496,8 @@ fn restore_entry(entry: &Entry, dir: &Path) -> Result<String, String> {
 
 pub fn restore(root: &Path, id: &str) -> Result<Vec<String>, String> {
     let dir = session_dir(root, id)?;
-    Ok(load(&dir)?
+    let manifest = load(&dir)?;
+    let log = manifest
         .entries
         .iter()
         .rev()
@@ -435,7 +505,12 @@ pub fn restore(root: &Path, id: &str) -> Result<Vec<String>, String> {
             Ok(m) => format!("Restaurado: {m}"),
             Err(m) => format!("FALHA: {m}"),
         })
-        .collect())
+        .collect();
+    let environment = |e: &Entry| matches!(e, Entry::Value { key, .. } | Entry::PathEntry { key, .. } if touches_environment(key));
+    if manifest.entries.iter().any(environment) {
+        announce_environment();
+    }
+    Ok(log)
 }
 
 /// Esvazia uma sessão: a partir daqui não há como desfazer.
@@ -490,5 +565,32 @@ mod tests {
         purge(&base, &backups[0].0).unwrap();
         assert!(purge(&base, r"..\..").is_err());
         fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn edits_one_entry_of_a_list_and_restores_it() {
+        assert_eq!(without_entry(r"%A%\x;D:\App\;C:\b;", r"d:\app").as_deref(), Some(r"%A%\x;C:\b;"));
+        assert_eq!(without_entry(r"D:\AppPro", r"D:\App"), None);
+        assert_eq!(with_entry(r"C:\b;", r"D:\App").as_deref(), Some(r"C:\b;D:\App"));
+        assert_eq!(with_entry(r"C:\b;d:\app\", r"D:\App"), None);
+
+        // Variável de teste própria: o `PATH` verdadeiro nunca é escrito aqui.
+        let name = format!("LIMPATOTAL_TESTE_{}", std::process::id());
+        let key = protect::environment_keys()[0].clone();
+        let handle = key.open(KEY_READ | KEY_SET_VALUE).unwrap();
+        set_text(&handle, &name, REG_EXPAND_SZ, r"%SystemRoot%;D:\LimpaTotalTeste").unwrap();
+        let root = std::env::temp_dir().join(&name);
+        let target = Target::PathEntry { key: key.clone(), name: name.clone(), entry: r"D:\LimpaTotalTeste".into() };
+        let log = remove(std::slice::from_ref(&target), &[], Backup::Quarantine, &root, "teste").unwrap();
+        let after = handle.get_raw_value(&name).unwrap();
+        let text: String = handle.get_value(&name).unwrap();
+        let restored = restore(&root, &list_backups(&root)[0].0).unwrap();
+        let back: String = handle.get_value(&name).unwrap();
+        handle.delete_value(&name).unwrap();
+        fs::remove_dir_all(root).unwrap();
+
+        assert!(log[0].starts_with("OK"), "{log:?} {restored:?}");
+        assert!(after.vtype == REG_EXPAND_SZ && text == "%SystemRoot%", "{text}");
+        assert_eq!(back, r"%SystemRoot%;D:\LimpaTotalTeste");
     }
 }

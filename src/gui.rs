@@ -199,6 +199,8 @@ pub struct Gui {
     no_focused: bool,
     log: Vec<String>,
     busy: Option<(String, Receiver<Update>)>,
+    /// Aviso no centro enquanto `busy`, com uma explicação opcional. `None` só na listagem.
+    notice: Option<String>,
     resume: Option<String>,
     sort: (SortBy, bool),
     show_log: bool,
@@ -231,6 +233,7 @@ impl Gui {
             no_focused: false,
             log: Vec::new(),
             busy: None,
+            notice: None,
             resume: resume.then(sys::take_pending).flatten(),
             sort: (SortBy::Name, false),
             show_log: false,
@@ -393,6 +396,7 @@ impl Gui {
             ctx.request_repaint();
         });
         self.busy = Some((label.into(), rx));
+        self.notice = Some(String::new());
     }
 
     fn reload(&mut self, ctx: &egui::Context) {
@@ -415,6 +419,7 @@ impl Gui {
                 }
             })
         });
+        self.notice = None;
     }
 
     fn others(&self, app: &App) -> Vec<App> {
@@ -454,6 +459,12 @@ impl Gui {
             self.log.push(e);
             return;
         }
+        let hint = run_uninstaller.then(|| {
+            format!(
+                "A janela do desinstalador de \"{}\" pode demorar alguns segundos para abrir. Não é preciso clicar de novo; se ela não aparecer, olhe a barra de tarefas.",
+                app.name
+            )
+        });
         let others = self.others(&app);
         let root = self.root.clone().ok();
         let label = if run_uninstaller { "Executando o desinstalador…" } else { "Procurando resíduos…" };
@@ -494,6 +505,9 @@ impl Gui {
                 }
             })
         });
+        if let Some(hint) = hint {
+            self.notice = Some(hint);
+        }
     }
 
     fn preview(&mut self, ctx: &egui::Context, app: App) {
@@ -662,6 +676,20 @@ impl eframe::App for Gui {
                 Tab::Monitor => self.monitor_tab(ui),
             });
         });
+
+        // Sem botão e sem fechar com Esc: some sozinho quando o trabalho termina.
+        if let (Some((label, _)), Some(hint)) = (&self.busy, &self.notice) {
+            egui::Modal::new(egui::Id::unique("aguarde")).show(&ctx, |ui| {
+                ui.set_width(380.0);
+                ui.vertical_centered(|ui| {
+                    ui.add(egui::Spinner::new().size(36.0));
+                    ui.label(egui::RichText::new(label).heading());
+                    if !hint.is_empty() {
+                        ui.add(egui::Label::new(hint).wrap());
+                    }
+                });
+            });
+        }
 
         if let Some((text, pending)) = self.confirm.clone() {
             let modal = egui::Modal::new(egui::Id::unique("confirmar")).show(&ctx, |ui| {

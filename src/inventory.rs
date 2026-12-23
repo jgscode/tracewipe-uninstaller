@@ -114,7 +114,7 @@ pub struct App {
     pub install_date: String,
     /// A data foi deduzida (última alteração da chave ou criação da pasta).
     pub date_estimated: bool,
-    /// O Windows marca como não removível (`NoRemove`).
+    /// Parte do Windows marcada como não removível (`NoRemove` num produto da Microsoft).
     pub protected: bool,
 }
 
@@ -301,7 +301,10 @@ pub fn classic_apps() -> Vec<App> {
                 comment: get("Comments").trim().into(),
                 install_date,
                 date_estimated,
-                protected: k.get_value::<u32, _>("NoRemove").unwrap_or(0) == 1,
+                // Cada instalador grava o próprio `NoRemove`: só nos da Microsoft ele bloqueia,
+                // senão programas de terceiros ficariam sem como sair.
+                protected: k.get_value::<u32, _>("NoRemove").unwrap_or(0) == 1
+                    && get("Publisher") == "Microsoft Corporation",
                 uninstall_command: get("UninstallString"),
                 key: Some(key),
                 package: String::new(),

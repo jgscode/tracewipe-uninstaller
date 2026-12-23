@@ -43,7 +43,7 @@ computador e esvaziar backups só existem na janela.
 - Não há garantia de "todos os rastros": os resíduos são deduzidos por pasta, nome e fabricante,
   ou pelo monitor. Documentos, Prefetch, logs de eventos e Amcache não são tocados.
 - O ponto de restauração não recupera documentos nem AppData, e o Windows limita a um por 24 h.
-- Programas que o Windows marca como não removíveis (`NoRemove`, como o Edge) aparecem como
+- Produtos da Microsoft marcados como não removíveis (`NoRemove`, como o Edge) aparecem como
   protegidos: a janela e o MCP não os desinstalam nem forçam a remoção.
 - O backup do registro não preserva permissões das chaves. Serviço restaurado exige reinício.
 - Se a elevação usar a senha de outra conta, HKCU e AppData serão os dela, não os seus.

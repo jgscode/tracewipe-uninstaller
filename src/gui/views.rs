@@ -123,7 +123,7 @@ impl Gui {
         if app.protected {
             card(ui, |ui| {
                 badge(ui, "Protegido pelo Windows", theme::palette(ui.visuals().dark_mode).warn);
-                ui.label("O Windows não permite desinstalar este programa, e removê-lo à força pode quebrar outras funções.");
+                ui.label("Faz parte do Windows e está marcado como não removível. Removê-lo à força pode quebrar outras funções.");
             });
         } else {
             let width = ui.available_width();

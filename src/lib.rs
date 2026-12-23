@@ -1,4 +1,5 @@
 //! Núcleo do LimpaTotal, compartilhado pela janela gráfica e pelo servidor MCP.
+pub mod blockers;
 pub mod inventory;
 pub mod protect;
 pub mod remove;

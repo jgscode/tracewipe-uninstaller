@@ -48,6 +48,11 @@ computador e esvaziar backups só existem na janela.
 - Cada resíduo tem um risco. Só o baixo vem marcado. O alto fica no grupo "Preservar": projetos
   (pastas com `.git`) e pastas vizinhas da instalação, fora dos locais padrão, que citam o nome
   do programa. Vizinhas soltas na raiz de um disco (`D:\Algo`) não são listadas.
+- Além das chaves com o nome do programa, a varredura acha protocolos, tipos de arquivo, menus de
+  contexto e componentes COM que só executam arquivos da pasta dele, e variáveis de ambiente que
+  apontam para ela. No `PATH` e em outras listas sai só o trecho; ao restaurar, ele volta no fim.
+  Tudo isso vem desmarcado. Não são tratados: regras de firewall, o valor padrão das extensões
+  (`.ext`), `TypeLib`, `Interface`, `AppID`, `RegisteredApplications` nem caminhos escritos com `%VAR%`.
 - O backup do registro não preserva permissões das chaves. Serviço restaurado exige reinício.
 - Se a elevação usar a senha de outra conta, HKCU e AppData serão os dela, não os seus.
 - "Reiniciar e tentar de novo" cria uma tarefa elevada que aponta para o executável. Instale-o em

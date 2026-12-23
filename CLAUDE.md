@@ -35,7 +35,7 @@ Não remova nem mude o comportamento destes sem decisão explícita.
 ```
 cargo build                    # depuração: não pede administrador
 cargo build --release          # limpatotal.exe (pede administrador) e limpatotal-mcp.exe
-cargo test                     # em 2026-12-23: 30 na biblioteca + 2 na janela
+cargo test                     # em 2026-12-23: 34 na biblioteca + 2 na janela
 cargo clippy --all-targets     # precisa ficar sem avisos
 ```
 
@@ -63,6 +63,7 @@ cargo clippy --all-targets     # precisa ficar sem avisos
 | `inventory.rs` | `App` e a listagem: chaves `Uninstall` (clássicos/MSI) e Appx (Store) |
 | `uninstall.rs` | executa o desinstalador, espera a árvore de processos, `Outcome` |
 | `scan.rs` | resíduos, `Confidence`, `Risk`, `Residue` |
+| `refs.rs` | registros que apontam para a pasta: protocolos, ProgIDs, verbos, CLSID, variáveis |
 | `protect.rs` | **barreira** entre sugestão e exclusão (caminhos, chaves, serviços, tarefas) |
 | `remove.rs` | **único módulo que apaga**; quarentena, manifesto, restauração |
 | `blockers.rs` | processos, serviços e inicialização que travam a desinstalação |
@@ -106,7 +107,12 @@ Um erro aqui apaga dados de verdade.
    recusa. Não troque por `button.clicked()` apenas.
 8. Caminho vindo do registro só é aberto no Explorer se for **pasta** (arquivo seria
    executado); site só `http(s)`. Abrir pelo `explorer.exe` evita herdar a elevação.
-9. `work()` substitui `busy`: nenhum botão que dispare trabalho pode ficar clicável enquanto há
+9. `Software\Classes` só sai nos formatos de `protect::class_shape` e se tudo o que a chave executa
+   estiver fora do Windows e de outros programas; extensões, `TypeLib`, `Interface` e `AppID` nunca.
+   O monitor não oferece classes. Variável inteira só sai se não for do sistema nem uma lista; de
+   lista (`PATH`) sai só o trecho (`Target::PathEntry`), preservando o tipo do valor.
+   **Teste nunca escreve no `PATH` real.**
+10. `work()` substitui `busy`: nenhum botão que dispare trabalho pode ficar clicável enquanto há
    outro em andamento (hoje: `add_enabled_ui` no painel central e o aviso modal `notice`).
 
 ## Interface
@@ -145,9 +151,9 @@ Não diga que funcionam sem testar.
 
 ## Pendências conhecidas
 
-- A varredura não cobre CLSID/COM, associações de arquivo, protocolos (`HKCU\SOFTWARE\Classes`),
-  chaves de fabricante com nome diferente do registrado, regras de firewall nem variáveis de
-  ambiente.
+- A varredura não cobre regras de firewall, valor padrão de extensões (`.ext`), `TypeLib`,
+  `Interface`, `AppID`, `RegisteredApplications` nem caminhos de registro escritos com `%VAR%`.
+- A varredura de um programa leva perto de 1 s, a maior parte percorrendo `Classes\CLSID`.
 - Tamanho medido pode contar pasta aninhada duas vezes (suspeita ainda não confirmada: um jogo
   instalado dentro da pasta do próprio launcher). Por isso não há total de espaço na lista.
 - Pastas com o nome do programa soltas na raiz de um disco não são listadas.

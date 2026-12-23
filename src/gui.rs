@@ -62,16 +62,49 @@ fn marked_kb(items: &[(Residue, bool)], sizes: &HashMap<PathBuf, u64>) -> (u64, 
             _ => None,
         })
         .collect();
-    let outer = |path: &&&PathBuf| !marked.iter().any(|o| o != *path && protect::is_within(path, o));
-    marked.iter().filter(outer).fold((0, false), |(total, missing), path| match sizes.get(*path) {
+    // Do mesmo caminho repetido (com outra caixa, por exemplo) conta o primeiro.
+    let outer = |(i, path): &(usize, &&PathBuf)| {
+        !marked.iter().enumerate().any(|(j, o)| {
+            j != *i && protect::is_within(path, o) && (j < *i || protect::norm(path) != protect::norm(o))
+        })
+    };
+    marked.iter().enumerate().filter(outer).fold((0, false), |(total, missing), (_, path)| match sizes.get(*path) {
         Some(kb) => (total + kb, missing),
         None => (total, true),
     })
 }
 
-/// "Marcar todos" deixa "Preservar" como está: esses só são marcados um a um.
+/// A pasta é, ou contém, um item de "Preservar": removê-la levaria o item junto.
+fn holds_kept(target: &Target, items: &[(Residue, bool)]) -> bool {
+    let Target::Path(dir) = target else { return false };
+    items.iter().any(|i| {
+        matches!(&i.0.target, Target::Path(kept) if i.0.risk() == Risk::High && protect::is_within(kept, dir))
+    })
+}
+
+/// "Marcar todos" não toca em "Preservar" nem no que o contém: isso só é marcado um a um.
 fn mark_all(items: &mut [(Residue, bool)]) {
-    items.iter_mut().filter(|i| i.0.risk() != Risk::High).for_each(|i| i.1 = true);
+    let marks: Vec<bool> =
+        items.iter().map(|i| i.0.risk() != Risk::High && !holds_kept(&i.0.target, items)).collect();
+    items.iter_mut().zip(marks).for_each(|(item, mark)| item.1 |= mark);
+}
+
+fn mark_recommended(items: &mut [(Residue, bool)]) {
+    let marks: Vec<bool> = items.iter().map(|i| i.0.preselected() && !holds_kept(&i.0.target, items)).collect();
+    items.iter_mut().zip(marks).for_each(|(item, mark)| item.1 = mark);
+}
+
+/// Itens de "Preservar" que a remoção levaria: os marcados e os que estão dentro de pasta marcada.
+fn endangered(items: &[(Residue, bool)]) -> Vec<String> {
+    let inside_marked = |kept: &Target| {
+        let Target::Path(kept) = kept else { return false };
+        items.iter().any(|i| i.1 && matches!(&i.0.target, Target::Path(dir) if protect::is_within(kept, dir)))
+    };
+    items
+        .iter()
+        .filter(|i| i.0.risk() == Risk::High && (i.1 || inside_marked(&i.0.target)))
+        .map(|i| i.0.target.to_string())
+        .collect()
 }
 
 /// Ícones primeiro, que são rápidos; depois o tamanho de quem não o declara.
@@ -492,7 +525,8 @@ impl Gui {
                 ctx.request_repaint();
             }
         });
-        let items = items.into_iter().map(|r| (r.clone(), r.preselected())).collect();
+        let mut items: Vec<_> = items.into_iter().map(|r| (r, false)).collect();
+        mark_recommended(&mut items);
         self.leftovers = Some(Leftovers { app, items, preview, sizes: HashMap::new(), measuring: Some(rx) });
         self.tab = Tab::Leftovers;
     }
@@ -892,20 +926,26 @@ mod tests {
     }
 
     #[test]
-    fn marking_all_skips_kept_items() {
-        let item = |keep| {
+    fn a_folder_holding_kept_items_is_never_bulk_marked() {
+        let item = |path: &str, keep| {
             let residue = Residue {
-                target: Target::Path(r"D:\Apps\Exemplo".into()),
+                target: Target::Path(path.into()),
                 evidence: String::new(),
-                confidence: Confidence::Medium,
-                user_data: true,
+                confidence: Confidence::High,
+                user_data: false,
                 keep,
             };
             (residue, false)
         };
-        let mut items = [item(false), item(true)];
+        let mut items = [item(r"D:\A\X", false), item(r"d:\a\x\Projeto", true), item(r"D:\A\Y", false)];
         mark_all(&mut items);
-        assert!(items[0].1 && !items[1].1);
+        assert!(!items[0].1 && !items[1].1 && items[2].1);
+        mark_recommended(&mut items);
+        assert!(!items[0].1 && items[2].1);
+        assert!(endangered(&items).is_empty());
+        // Marcada à mão, a pasta de cima leva o projeto: a confirmação precisa citá-lo.
+        items[0].1 = true;
+        assert_eq!(endangered(&items).len(), 1);
     }
 
     #[test]
@@ -928,6 +968,10 @@ mod tests {
         assert_eq!(marked_kb(&items, &sizes), (4, true));
         sizes.insert(r"D:\A\Outro".into(), 1);
         assert_eq!(marked_kb(&items, &sizes), (5, false));
+        items[0] = item(r"d:\a\outro", true);
+        sizes.insert(r"d:\a\outro".into(), 1);
+        items[1].1 = false;
+        assert_eq!(marked_kb(&items, &sizes), (1, false));
     }
 
     #[test]

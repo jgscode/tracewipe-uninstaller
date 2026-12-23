@@ -61,7 +61,7 @@ Até 2026-12-23. O detalhe de cada item está no `git log`.
 | Risco | baixo/médio/alto; grupo "Preservar" para projetos e pastas vizinhas | `d0acf59`, `43810ae` |
 | Sobras | chaves de fabricante, protocolos, tipos de arquivo, menus de contexto, CLSID, variáveis de ambiente e trechos do `PATH` | `907c2cd`, `68b2ff8`, `4163295`, `fbe04eb` |
 | Backup "Nenhum" | apaga de vez, com aviso na tela e na confirmação; só na janela | `dcb0f70` |
-| Marcar todos | marca todos os resíduos, menos o grupo "Preservar" | `9201d52` |
+| Marcar todos | marca todos os resíduos, menos o grupo "Preservar" e pastas que o contêm | `9201d52` |
 | Espaço | tamanho de cada arquivo ou pasta, medido em segundo plano, e total dos marcados | 2026-12-23 |
 
 ## Comandos
@@ -129,8 +129,9 @@ Um erro aqui apaga dados de verdade.
 4. Risco (`Residue::risk`): **Alto** = `keep` (categoria "Preservar": pasta com `.git`, ou pasta
    vizinha da instalação, fora dos locais padrão, com o nome do programa); **Baixo** = confiança
    alta e sem dados pessoais; o resto é **Médio**. **Só o baixo vem marcado.** Itens "Preservar"
-   marcados geram aviso "ATENÇÃO" na confirmação (janela e MCP). "Marcar todos" (`mark_all`) nunca
-   marca "Preservar". `Backup::None` apaga sem cópia e só existe na janela; o MCP usa sempre
+   marcados geram aviso "ATENÇÃO" na confirmação (janela e MCP). "Marcar todos" e "Marcar
+   recomendados" nunca marcam "Preservar" nem a pasta que o contém (`holds_kept`), e a confirmação cita
+   os que iriam junto (`endangered`). `Backup::None` apaga sem cópia e só existe na janela; o MCP usa sempre
    quarentena. Com quarentena nenhum espaço é liberado até o backup ser excluído, e a tela diz isso.
 5. `App::protected` = `NoRemove=1` **e** `Publisher == "Microsoft Corporation"` (por exemplo, o Edge).
    `ensure_removable()` recusa desinstalar e forçar; a janela e o MCP o respeitam. `NoRemove`

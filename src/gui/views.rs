@@ -1,6 +1,6 @@
 //! As telas. Só desenham e disparam as ações definidas em `gui.rs`.
 use super::theme::{self, badge, card, danger, empty_state, primary, title};
-use super::{Gui, Leftovers, Pending, RowAction, SortBy, Tab, mark_all, marked_kb, size_text, sort_apps, web_url};
+use super::{Gui, Leftovers, Pending, RowAction, SortBy, Tab, endangered, mark_all, mark_recommended, marked_kb, size_text, sort_apps, web_url};
 use eframe::egui::{self, RichText, vec2};
 use egui_extras::{Column, TableBuilder};
 use limpatotal::blockers::Action;
@@ -554,7 +554,7 @@ impl Gui {
                     mark_all(items);
                 }
                 if ui.button("Marcar recomendados").clicked() {
-                    items.iter_mut().for_each(|i| i.1 = i.0.preselected());
+                    mark_recommended(items);
                 }
                 if ui.button("Desmarcar todos").clicked() {
                     items.iter_mut().for_each(|i| i.1 = false);
@@ -563,11 +563,7 @@ impl Gui {
                     let text = format!("Remover {count} itens");
                     if ui.add_enabled_ui(count > 0, |ui| danger(ui, &text, 180.0)).inner.clicked() {
                         let mut text = format!("Remover {count} itens de \"{}\"?", app.name);
-                        let kept: Vec<String> = items
-                            .iter()
-                            .filter(|i| i.1 && i.0.risk() == Risk::High)
-                            .map(|i| i.0.target.to_string())
-                            .collect();
+                        let kept = endangered(items);
                         if !kept.is_empty() {
                             text.push_str(&format!("\n\nATENÇÃO, itens a preservar:\n{}\n\n", kept.join("\n")));
                         }

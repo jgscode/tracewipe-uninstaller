@@ -42,6 +42,9 @@ computador e esvaziar backups só existem na janela.
 
 - Não há garantia de "todos os rastros": os resíduos são deduzidos por pasta, nome e fabricante,
   ou pelo monitor. Documentos, Prefetch, logs de eventos e Amcache não são tocados.
+- Com o backup em "Nenhum", a remoção é definitiva. Com quarentena, o espaço em disco só é
+  liberado quando o backup é excluído.
+- "Marcar todos" não inclui o grupo "Preservar", marcado item a item.
 - O ponto de restauração não recupera documentos nem AppData, e o Windows limita a um por 24 h.
 - Produtos da Microsoft marcados como não removíveis (`NoRemove`, como o Edge) aparecem como
   protegidos: a janela e o MCP não os desinstalam nem forçam a remoção.

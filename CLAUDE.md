@@ -26,7 +26,8 @@ Não remova nem mude o comportamento destes sem decisão explícita.
 
 - Desinstalação de programas clássicos e da Microsoft Store, remoção forçada e monitor de
   instalação opcional.
-- Backup à escolha: quarentena própria, ponto de restauração do Windows, ou os dois.
+- Backup à escolha: quarentena própria (padrão), ponto de restauração do Windows, os dois ou nenhum.
+- Na tela de resíduos: "Marcar todos" e o espaço ocupado por cada arquivo ou pasta.
 - Detectar o que impede a desinstalação e sugerir soluções (encerrar processo, desativar
   inicialização, reiniciar e tentar de novo).
 - Controle por agentes de IA (MCP).
@@ -59,13 +60,16 @@ Até 2026-12-23. O detalhe de cada item está no `git log`.
 | Proteção | produtos da Microsoft não removíveis bloqueados; Edge sem entrada duplicada | `a742560`, `c419d69` |
 | Risco | baixo/médio/alto; grupo "Preservar" para projetos e pastas vizinhas | `d0acf59`, `43810ae` |
 | Sobras | chaves de fabricante, protocolos, tipos de arquivo, menus de contexto, CLSID, variáveis de ambiente e trechos do `PATH` | `907c2cd`, `68b2ff8`, `4163295`, `fbe04eb` |
+| Backup "Nenhum" | apaga de vez, com aviso na tela e na confirmação; só na janela | `dcb0f70` |
+| Marcar todos | marca todos os resíduos, menos o grupo "Preservar" | `9201d52` |
+| Espaço | tamanho de cada arquivo ou pasta, medido em segundo plano, e total dos marcados | 2026-12-23 |
 
 ## Comandos
 
 ```
 cargo build                    # depuração: não pede administrador
 cargo build --release          # limpatotal.exe (pede administrador) e limpatotal-mcp.exe
-cargo test                     # em 2026-12-23: 34 na biblioteca + 2 na janela
+cargo test                     # em 2026-12-23: 35 na biblioteca + 4 na janela
 cargo clippy --all-targets     # precisa ficar sem avisos
 ```
 
@@ -125,7 +129,9 @@ Um erro aqui apaga dados de verdade.
 4. Risco (`Residue::risk`): **Alto** = `keep` (categoria "Preservar": pasta com `.git`, ou pasta
    vizinha da instalação, fora dos locais padrão, com o nome do programa); **Baixo** = confiança
    alta e sem dados pessoais; o resto é **Médio**. **Só o baixo vem marcado.** Itens "Preservar"
-   marcados geram aviso "ATENÇÃO" na confirmação (janela e MCP).
+   marcados geram aviso "ATENÇÃO" na confirmação (janela e MCP). "Marcar todos" (`mark_all`) nunca
+   marca "Preservar". `Backup::None` apaga sem cópia e só existe na janela; o MCP usa sempre
+   quarentena. Com quarentena nenhum espaço é liberado até o backup ser excluído, e a tela diz isso.
 5. `App::protected` = `NoRemove=1` **e** `Publisher == "Microsoft Corporation"` (por exemplo, o Edge).
    `ensure_removable()` recusa desinstalar e forçar; a janela e o MCP o respeitam. `NoRemove`
    é gravado por cada instalador, por isso não bloqueia terceiros. O pacote Appx gêmeo de um
@@ -177,7 +183,8 @@ Desinstalação real (clássica, MSI, Store) e remoção real pela janela; ponto
 reiniciar e retomar; restaurar serviço ou tarefa; monitorar um `.msi` real; seletor de arquivo;
 UAC a partir do Explorer; ativar/desativar recurso do Windows; teclas Enter/Esc físicas no
 diálogo (só teste unitário); redirecionamento para os bloqueios quando a desinstalação falha; remoção de classes e variáveis
-de programas reais (só chaves e variáveis de teste).
+de programas reais (só chaves e variáveis de teste); remoção sem backup pela janela (só teste do
+núcleo, em pasta temporária).
 Não diga que funcionam sem testar.
 
 ## Pendências conhecidas

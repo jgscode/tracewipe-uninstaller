@@ -146,14 +146,15 @@ Um erro aqui apaga dados de verdade.
 Desinstalação real (clássica, MSI, Store) e remoção real pela janela; ponto de restauração;
 reiniciar e retomar; restaurar serviço ou tarefa; monitorar um `.msi` real; seletor de arquivo;
 UAC a partir do Explorer; ativar/desativar recurso do Windows; teclas Enter/Esc físicas no
-diálogo (só teste unitário); redirecionamento para os bloqueios quando a desinstalação falha.
+diálogo (só teste unitário); redirecionamento para os bloqueios quando a desinstalação falha; remoção de classes e variáveis
+de programas reais (só chaves e variáveis de teste).
 Não diga que funcionam sem testar.
 
 ## Pendências conhecidas
 
 - A varredura não cobre regras de firewall, valor padrão de extensões (`.ext`), `TypeLib`,
   `Interface`, `AppID`, `RegisteredApplications` nem caminhos de registro escritos com `%VAR%`.
-- A varredura de um programa leva perto de 1 s, a maior parte percorrendo `Classes\CLSID`.
+- A varredura leva cerca de 0,65 s por programa em release (medido em 109 programas).
 - Tamanho medido pode contar pasta aninhada duas vezes (suspeita ainda não confirmada: um jogo
   instalado dentro da pasta do próprio launcher). Por isso não há total de espaço na lista.
 - Pastas com o nome do programa soltas na raiz de um disco não são listadas.

@@ -55,6 +55,8 @@ pub fn environment(dir: &Path) -> Vec<Target> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::inventory::App;
+    use crate::remove::{self, Backup};
 
     #[test]
     fn keeps_system_variables_whole() {
@@ -78,11 +80,31 @@ mod tests {
 
         let found = classes(&dir);
         let guard = protect::check_key(&protocol, &[]);
+        // Outro programa instalado na mesma pasta: a chave deixa de poder sair.
+        let other = App { name: "Outro".into(), location: Some(dir.clone()), ..App::default() };
+        let shared = protect::check_key(&protocol, std::slice::from_ref(&other));
+
+        // Remove e restaura, junto com uma variável de caminho único.
+        let variable = name.to_uppercase().replace('-', "_");
+        let env = protect::environment_keys()[0].clone();
+        let env_handle = env.open(winreg::enums::KEY_READ | winreg::enums::KEY_SET_VALUE).unwrap();
+        env_handle.set_value(&variable, &dir.display().to_string()).unwrap();
+        let targets = [Target::Key(protocol.clone()), Target::Value { key: env.clone(), name: variable.clone() }];
+        let data = std::env::temp_dir().join(format!("{name}-dados"));
+        let log = remove::remove(&targets, &[], Backup::Quarantine, &data, "teste").unwrap();
+        let gone = !protocol.exists() && env.string(&variable).is_empty();
+        remove::restore(&data, &remove::list_backups(&data)[0].0).unwrap();
+        let back = protect::class_programs(&protocol) == [dir.join("x.exe")] && env.string(&variable) == dir.display().to_string();
+        env_handle.delete_value(&variable).unwrap();
+        std::fs::remove_dir_all(data).unwrap();
         // Aponta para o Windows: deixa de poder sair.
+        // A chave foi recriada pela restauração: o identificador antigo não vale mais.
+        let (handle, _) = protocol.root().create_subkey(format!(r"{}\shell\open\command", protocol.path)).unwrap();
         handle.set_value("", &r"C:\Windows\System32\notepad.exe %1").unwrap();
         let windows = protect::check_key(&protocol, &[]);
         root.root().delete_subkey_all(&protocol.path).unwrap();
 
+        assert!(shared.is_err() && gone && back, "{shared:?} {log:?}");
         assert_eq!(found, [protocol]);
         assert!(guard.is_ok() && windows.is_err(), "{guard:?} {windows:?}");
         for kept in ["Directory", ".txt", "http", "txtfile", r"Directory\shell", r"Interface\{0}", r"CLSID"] {

@@ -259,9 +259,19 @@ pub fn is_path_in(text: &str, dir: &Path) -> bool {
 
 /// Subchave que é do programa mesmo sem ter o nome dele: repete o nome da entrada de
 /// desinstalação ou guarda a pasta de instalação.
-fn belongs(key: &RegPath, leaf: &str, uninstall_name: &str, install: Option<&Path>) -> bool {
-    (!uninstall_name.is_empty() && leaf.eq_ignore_ascii_case(uninstall_name))
-        || install.is_some_and(|dir| ["", "InstallLocation"].iter().any(|v| is_path_in(&key.string(v), dir)))
+/// `None` se não for. Só o nome igual, sob outro fabricante, é indício fraco e não vem marcado.
+fn belongs(
+    key: &RegPath,
+    leaf: &str,
+    same_vendor: bool,
+    uninstall_name: &str,
+    install: Option<&Path>,
+) -> Option<Confidence> {
+    if install.is_some_and(|dir| ["", "InstallLocation"].iter().any(|v| is_path_in(&key.string(v), dir))) {
+        return Some(Confidence::High);
+    }
+    let named = !uninstall_name.is_empty() && leaf.eq_ignore_ascii_case(uninstall_name);
+    named.then_some(if same_vendor { Confidence::High } else { Confidence::Medium })
 }
 
 struct Found<'a> {
@@ -419,9 +429,14 @@ pub fn scan_at(app: &App, others: &[App], known: Option<(PathBuf, Confidence)>) 
                 let mut owned = 0;
                 for leaf in &leaves {
                     let key = vendor_key.child(leaf);
-                    if (same_vendor && simplify(leaf) == name) || belongs(&key, leaf, uninstall_name, install) {
+                    let confidence = if same_vendor && simplify(leaf) == name {
+                        Some(Confidence::High)
+                    } else {
+                        belongs(&key, leaf, same_vendor, uninstall_name, install)
+                    };
+                    if let Some(confidence) = confidence {
                         owned += 1;
-                        found.add(Target::Key(key), "chave do fabricante/programa", Confidence::High, hive == Hive::Hkcu);
+                        found.add(Target::Key(key), "chave do fabricante/programa", confidence, hive == Hive::Hkcu);
                     }
                 }
                 // A chave do fabricante sai junto só se não sobrar nada nela nem programa dele instalado.
@@ -538,7 +553,8 @@ mod tests {
         assert!(is_path_in(r"D:\Apps\Exemplo", dir) && is_path_in("\"d:\\apps\\exemplo\\x.exe\"", dir));
         assert!(!is_path_in(r"D:\Apps\ExemploPro", dir) && !is_path_in("C:\\a;D:\\Apps\\Exemplo", dir));
         let key = RegPath::new(Hive::Hkcu, false, r"SOFTWARE\Inexistente");
-        assert!(belongs(&key, "Exemplo (Desktop)", "exemplo (desktop)", None));
-        assert!(!belongs(&key, "Outro", "", Some(dir)));
+        let named = |same_vendor| belongs(&key, "Exemplo (Desktop)", same_vendor, "exemplo (desktop)", None);
+        assert_eq!((named(true), named(false)), (Some(Confidence::High), Some(Confidence::Medium)));
+        assert_eq!(belongs(&key, "Outro", true, "", Some(dir)), None);
     }
 }

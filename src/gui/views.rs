@@ -702,7 +702,7 @@ fn residue_list(ui: &mut egui::Ui, items: &mut [(Residue, bool)], editable: bool
     let p = theme::palette(ui.visuals().dark_mode);
     let mut open = None;
     egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-        const GROUPS: [&str; 5] = ["Preservar", "Arquivos e pastas", "Registro do Windows", "Serviços", "Tarefas agendadas"];
+        const GROUPS: [&str; 5] = ["Preservar", "Arquivos e pastas", "Registro e variáveis", "Serviços", "Tarefas agendadas"];
         for (group, heading) in GROUPS.iter().enumerate() {
             let of_group = |r: &Residue| {
                 group == match r.target {

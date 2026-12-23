@@ -474,11 +474,11 @@ mod tests {
     #[test]
     fn neighbour_folders_are_listed_and_kept() {
         let base = std::env::temp_dir().join(format!("limpatotal-vizinhas-{}", std::process::id()));
-        let install = base.join("Unsloth");
-        for dir in ["Unsloth", "QwenUnslothSetup", "Outro"] {
+        let install = base.join("Exemplo");
+        for dir in ["Exemplo", "KitExemploSetup", "Outro"] {
             fs::create_dir_all(base.join(dir)).unwrap();
         }
-        assert_eq!(neighbours(&install, "unsloth"), [base.join("QwenUnslothSetup")]);
+        assert_eq!(neighbours(&install, "exemplo"), [base.join("KitExemploSetup")]);
         assert!(neighbours(&install, "zip").is_empty());
         fs::remove_dir_all(&base).unwrap();
 

@@ -4,35 +4,31 @@ Desinstalador para Windows 10/11 em Rust, no estilo do Revo Uninstaller: roda o 
 oficial, procura resíduos e remove o que a pessoa aprovar. Tem janela gráfica (egui) e um
 servidor MCP para agentes de IA sobre o mesmo núcleo.
 
-Este arquivo descreve o estado em 2026-12-23. **Confira no código antes de afirmar**: se algo
-aqui divergir do repositório, o repositório vale, e este arquivo deve ser corrigido.
+A interface, os comentários e a documentação são em **português**; mensagens de commit, em inglês.
 
-## Trabalhando com o usuário
+**Confira no código antes de afirmar**: se algo aqui divergir do repositório, o repositório vale,
+e este arquivo deve ser corrigido.
 
-- Responda em **português**. As mensagens dele são curtas e informais.
-- `exec` = compile o release e abra o app (se já não houver uma janela aberta).
-- Ele pediu, no começo, que incoerências do pedido fossem apontadas e que se perguntasse antes
-  de implementar mudanças grandes.
-- Ele **usa o PC enquanto você trabalha**, às vezes desinstalando programas. Ver "Testar a janela".
-- Costuma guardar em `D:` o que deve sobreviver à formatação do Windows.
-- Figma não estava disponível; o desenho é feito direto no egui.
+## Requisitos do produto
 
-## O que ele pediu (não desfaça sem pedido)
+Não remova nem mude o comportamento destes sem decisão explícita.
 
-- GUI, desinstalador clássico + Microsoft Store, remoção forçada, monitor de instalação opcional.
+- Desinstalação de programas clássicos e da Microsoft Store, remoção forçada e monitor de
+  instalação opcional.
 - Backup à escolha: quarentena própria, ponto de restauração do Windows, ou os dois.
 - Detectar o que impede a desinstalação e sugerir soluções (encerrar processo, desativar
   inicialização, reiniciar e tentar de novo).
 - Controle por agentes de IA (MCP).
-- Lista com ícone, tamanho, versão, plataforma, empresa, site, comentário, data; "Buscar por" campo.
-- Prévia de resíduos antes de desinstalar.
+- Lista com ícone, nome, versão, empresa, tamanho, plataforma, site, comentário e data de
+  instalação, com busca por campo.
+- Prévia de resíduos antes de desinstalar, sem remover nada.
 - Monitor: "Instalação Monitorada" no menu de contexto do Explorer, com ícone, e escolha do
-  arquivo instalador.
-- Aba **App** com sub-abas **Normais | Microsoft Store | Recursos do Windows**. Abas: App,
-  Resíduos, Backups, Monitor.
+  arquivo instalador pela própria aba.
+- Abas App, Resíduos, Backups e Monitor; dentro de App, as sub-abas Normais, Microsoft Store e
+  Recursos do Windows.
 - Toda ação destrutiva pede confirmação: **Sim (Enter) / Não (Esc)**.
-- Menu de botão direito na lista, aviso central enquanto o desinstalador abre, níveis de risco
-  nos resíduos, espaçamento coerente e sem exagero.
+- Menu de botão direito na lista, aviso central enquanto o desinstalador abre, nível de risco em
+  cada resíduo e espaçamento coerente, sem exagero.
 
 ## Comandos
 
@@ -47,19 +43,16 @@ cargo clippy --all-targets     # precisa ficar sem avisos
   não encerre o processo**, pode haver trabalho em andamento.
 - O manifesto de administrador é só do `limpatotal` em release (`build.rs`). Não o ponha no MCP
   nem nos testes: falhariam com o erro 740.
-- O projeto não usa `rustfmt` de forma imposta; há linhas até ~120 colunas. Siga o estilo vizinho.
+- Não há `rustfmt.toml`; as linhas vão até cerca de 120 colunas. Siga o estilo vizinho.
 - Versões: Rust edição 2024, `eframe`/`egui_extras` 0.38, `windows-sys` 0.101, `winreg` 0.56,
   `sysinfo` 0.40 (`System::new()` devolve `Result`). Para dúvidas de API do egui, leia o código
   em `~/.cargo/registry/src/*/egui-0.38.1/`; documentação da `main` pode divergir.
 
 ## Git
 
-- Sem repositório remoto. **Push e publicação não foram autorizados.**
-- O usuário delegou quando commitar e como organizar os branches (só neste projeto): commit em
-  `dev` por unidade lógica verificada; `main` avança por fast-forward quando build, testes e
-  clippy passam.
-- `<type>(<scope>): <descrição>`, inglês, imperativo, até 50 caracteres, sem corpo salvo
-  necessidade. Nunca `git add .`. Termine com a linha `Co-Authored-By` indicada pela sessão.
+- Trabalho em `dev`; `main` avança por fast-forward quando build, testes e clippy passam.
+- Um commit por unidade lógica: `<type>(<scope>): <descrição>`, inglês, imperativo, até 50
+  caracteres, sem corpo salvo necessidade. Adicione os arquivos pelo nome, nunca `git add .`.
 
 ## Mapa do código
 
@@ -102,7 +95,7 @@ Um erro aqui apaga dados de verdade.
    vizinha da instalação, fora dos locais padrão, com o nome do programa); **Baixo** = confiança
    alta e sem dados pessoais; o resto é **Médio**. **Só o baixo vem marcado.** Itens "Preservar"
    marcados geram aviso "ATENÇÃO" na confirmação (janela e MCP).
-5. `App::protected` = `NoRemove=1` **e** `Publisher == "Microsoft Corporation"` (hoje, o Edge).
+5. `App::protected` = `NoRemove=1` **e** `Publisher == "Microsoft Corporation"` (por exemplo, o Edge).
    `ensure_removable()` recusa desinstalar e forçar; a janela e o MCP o respeitam. `NoRemove`
    é gravado por cada instalador, por isso não bloqueia terceiros. O pacote Appx gêmeo de um
    protegido é omitido da lista (`add_store`).
@@ -134,11 +127,11 @@ Um erro aqui apaga dados de verdade.
 - Use o build de depuração. Navegação por UI Automation (nomes dos botões) e captura com
   `PrintWindow`; mensagens de janela postadas não chegam ao app. Para clique direito, um
   `raw_input_hook` temporário injeta o evento (remova antes de commitar).
-- O usuário pode estar digitando: envie a janela para o fundo sem ativar, e não insista se a
-  captura falhar.
+- A janela de teste pode receber teclas de quem está usando a máquina: envie-a para o fundo sem
+  ativar, e confira se o que aparece na captura foi mesmo digitado pelo teste.
 - **Nunca acione "Remover", "Sim" numa desinstalação, reinício ou recursos do Windows** para
   testar. Seguros: "Ver resíduos (sem remover)", navegar, abrir diálogo e responder "Não".
-- Capturas mostram os programas instalados do usuário: só na pasta temporária da sessão.
+- Capturas mostram os programas instalados na máquina: não as versione.
 - MCP em somente leitura (`list_apps`, `scan_leftovers`) serve para conferir o núcleo em dados
   reais.
 
@@ -152,12 +145,11 @@ Não diga que funcionam sem testar.
 
 ## Pendências conhecidas
 
-- A varredura não cobre CLSID/COM, associações de arquivo, protocolos, regras de firewall nem
-  variáveis de ambiente. Exemplo real (Unsloth): `HKCU\SOFTWARE\Unsloth AI`,
-  `HKCU\SOFTWARE\Classes\unsloth` e `TORCHINDUCTOR_CACHE_DIR` ficam para trás. Foi oferecido
-  cobrir; o usuário ainda não respondeu.
-- Tamanho medido pode contar pasta aninhada duas vezes (suspeita: Battle.net e Diablo IV, não
-  confirmada). Por isso não há total de espaço na lista.
+- A varredura não cobre CLSID/COM, associações de arquivo, protocolos (`HKCU\SOFTWARE\Classes`),
+  chaves de fabricante com nome diferente do registrado, regras de firewall nem variáveis de
+  ambiente.
+- Tamanho medido pode contar pasta aninhada duas vezes (suspeita ainda não confirmada: um jogo
+  instalado dentro da pasta do próprio launcher). Por isso não há total de espaço na lista.
 - Pastas com o nome do programa soltas na raiz de um disco não são listadas.
 - Só o `HKCU`/perfil da conta que elevou é visto. Programas portáteis não aparecem.
 - "Todos os rastros" não é garantido; ver "Limites" no `README.md`.

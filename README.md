@@ -25,7 +25,7 @@ cargo build --release
 ## Uso por agentes (MCP, stdio)
 
 ```
-claude mcp add limpatotal -- D:\Projects\_claude\limpatotal\target\release\limpatotal-mcp.exe
+claude mcp add limpatotal -- C:\caminho\do\repositorio\target\release\limpatotal-mcp.exe
 ```
 
 Sem argumentos o servidor só lê. Para permitir alterações, acrescente `--permitir-alteracoes`

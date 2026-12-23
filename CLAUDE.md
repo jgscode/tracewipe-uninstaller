@@ -1,6 +1,6 @@
 # TraceWipe
 
-Chamava-se **LimpaTotal** até a 0.1.0; a pasta do projeto ainda tem esse nome. O nome antigo aparece no
+Chamava-se **LimpaTotal** durante o desenvolvimento. O nome antigo aparece no
 código só para migrar e proteger dados de instalações anteriores (`sys::LEGACY_NAME`, verbo legado em
 `shell.rs`, raízes em `protect.rs`): não remova.
 

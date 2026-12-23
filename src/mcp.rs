@@ -45,7 +45,7 @@ fn tools() -> Value {
     let id = json!({ "type": "string", "description": "id devolvido por list_apps" });
     let text = json!({ "type": "string" });
     json!([
-        tool("list_apps", "Lista programas instalados (clássicos e Store).", json!({ "filter": text }), &[]),
+        tool("list_apps", "Lista programas instalados (clássicos e Store). protected=true é protegido pelo Windows e não pode ser removido.", json!({ "filter": text }), &[]),
         tool("find_blockers", "O que pode impedir a desinstalação, com sugestões.", json!({ "app_id": id }), &["app_id"]),
         tool("scan_leftovers", "Procura resíduos. Sem forced é uma prévia somente leitura, sem plan_id. forced=true (remoção forçada, desinstalador quebrado) devolve um plano removível.",
              json!({ "app_id": id, "forced": { "type": "boolean" } }), &["app_id"]),
@@ -130,6 +130,7 @@ impl Server {
             }
             "resolve_blocker" => {
                 let (app, others) = split(str_arg(args, "app_id")?)?;
+                app.ensure_removable()?;
                 let (dir, _) = scan::location(&app, &others).ok_or("pasta do programa desconhecida")?;
                 let i = args["blocker_id"].as_u64().ok_or("blocker_id obrigatório")? as usize;
                 let found = blockers::find(&dir)?;
@@ -150,6 +151,7 @@ impl Server {
                     let items = scan::scan(&app, &others);
                     return Ok(json!({ "preview": true, "items": describe(&items) }));
                 }
+                app.ensure_removable()?;
                 if app.source == Source::Store {
                     return Err("remoção forçada não se aplica a apps da Store".into());
                 }
@@ -158,6 +160,7 @@ impl Server {
             }
             "uninstall_app" => {
                 let (app, others) = split(str_arg(args, "app_id")?)?;
+                app.ensure_removable()?;
                 if app.source == Source::Store && !args["accept_data_loss"].as_bool().unwrap_or(false) {
                     return Err("remover este app apaga os dados locais dele; confirme com o usuário e envie accept_data_loss=true".into());
                 }

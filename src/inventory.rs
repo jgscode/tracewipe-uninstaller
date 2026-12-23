@@ -114,9 +114,19 @@ pub struct App {
     pub install_date: String,
     /// A data foi deduzida (última alteração da chave ou criação da pasta).
     pub date_estimated: bool,
+    /// O Windows marca como não removível (`NoRemove`).
+    pub protected: bool,
 }
 
 impl App {
+    /// Vale para tudo que desinstala ou apaga o programa: janela e agentes.
+    pub fn ensure_removable(&self) -> Result<(), String> {
+        if self.protected {
+            return Err(format!("{} é protegido pelo Windows e não pode ser removido por aqui.", self.name));
+        }
+        Ok(())
+    }
+
     pub fn still_installed(&self) -> bool {
         match &self.key {
             Some(k) => k.exists(),
@@ -291,6 +301,7 @@ pub fn classic_apps() -> Vec<App> {
                 comment: get("Comments").trim().into(),
                 install_date,
                 date_estimated,
+                protected: k.get_value::<u32, _>("NoRemove").unwrap_or(0) == 1,
                 uninstall_command: get("UninstallString"),
                 key: Some(key),
                 package: String::new(),
@@ -393,12 +404,20 @@ pub fn store_apps() -> Result<Vec<App>, String> {
     Ok(list.into_iter().map(store_app).collect())
 }
 
+/// Alguns programas protegidos, como o Edge, também registram um pacote. Fica só a entrada
+/// protegida: pelo pacote daria para remover o que o Windows não deixa.
+fn add_store(apps: &mut Vec<App>, store: Vec<App>) {
+    let twin = |a: &App, b: &App| a.protected && a.name == b.name && a.publisher == b.publisher;
+    let new: Vec<App> = store.into_iter().filter(|s| !apps.iter().any(|c| twin(c, s))).collect();
+    apps.extend(new);
+}
+
 /// Todos os apps, em ordem alfabética, e o aviso caso a Store não possa ser consultada.
 pub fn all_apps() -> (Vec<App>, Option<String>) {
     let mut apps = classic_apps();
     let warning = match store_apps() {
         Ok(store) => {
-            apps.extend(store);
+            add_store(&mut apps, store);
             None
         }
         Err(e) => Some(format!("Apps da Store não listados: {e}")),
@@ -433,5 +452,14 @@ mod tests {
         assert!(app.matches(Field::Date, "22/12"));
         assert!(!app.matches(Field::Name, "empresa"));
         assert!(app.matches(Field::Name, "  "));
+    }
+
+    #[test]
+    fn protected_app_hides_its_store_twin() {
+        let app = |name: &str, protected| App { name: name.into(), protected, ..App::default() };
+        let mut apps = vec![app("Edge", true), app("Outro", false)];
+        add_store(&mut apps, vec![app("Edge", false), app("Outro", false)]);
+        assert_eq!(apps.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["Edge", "Outro", "Outro"]);
+        assert!(apps[0].ensure_removable().is_err() && apps[1].ensure_removable().is_ok());
     }
 }

@@ -125,6 +125,9 @@ fn uninstall_store(app: &App) -> Outcome {
 
 /// Executa o desinstalador oficial. Irreversível.
 pub fn uninstall(app: &App) -> Outcome {
+    if let Err(e) = app.ensure_removable() {
+        return Outcome::Failed(e);
+    }
     if app.source == Source::Store {
         return uninstall_store(app);
     }

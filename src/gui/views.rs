@@ -120,68 +120,76 @@ impl Gui {
         }
         ui.add_space(4.0);
 
-        let width = ui.available_width();
-        if danger(ui, "Desinstalar", width).clicked() {
-            self.confirm_uninstall(app.clone());
-        }
-        if ui
-            .add_sized(vec2(width, 32.0), egui::Button::new("Ver resíduos (sem remover)"))
-            .on_hover_text("Mostra o que sobraria. Nada é apagado.")
-            .clicked()
-        {
-            self.preview(&ctx, app.clone());
-        }
-        ui.add_space(6.0);
-
-        // Botão comum em vez de cabeçalho recolhível: assim leitores de tela conseguem acioná-lo.
-        let open = self.show_trouble;
-        let mark = if open { "▾" } else { "▸" };
-        let toggle = egui::Button::new(title(format!("{mark} Problemas para desinstalar?"))).frame_when_inactive(false);
-        if ui.add(toggle).clicked() {
-            self.show_trouble = !open;
-        }
-        if open {
-            if ui.button("O que está bloqueando?").clicked() {
-                self.check_blockers(&ctx, app.clone());
+        if app.protected {
+            card(ui, |ui| {
+                badge(ui, "Protegido pelo Windows", theme::palette(ui.visuals().dark_mode).warn);
+                ui.label("O Windows não permite desinstalar este programa, e removê-lo à força pode quebrar outras funções.");
+            });
+        } else {
+            let width = ui.available_width();
+            if danger(ui, "Desinstalar", width).clicked() {
+                self.confirm_uninstall(app.clone());
             }
-            if ui.button("Reiniciar e tentar de novo").clicked() {
-                let text = "Reiniciar o computador em 30 s e reabrir o LimpaTotal no próximo logon? Salve seu trabalho antes.";
-                self.confirm = Some((text.into(), Pending::Reboot(app.id.clone())));
-            }
-            if app.source != Source::Store
-                && ui.button("Remoção forçada").on_hover_text("Para desinstaladores quebrados").clicked()
+            if ui
+                .add_sized(vec2(width, 32.0), egui::Button::new("Ver resíduos (sem remover)"))
+                .on_hover_text("Mostra o que sobraria. Nada é apagado.")
+                .clicked()
             {
-                let text = format!(
-                    "Pular o desinstalador e procurar os restos de \"{}\"? Use quando ele está quebrado. O risco de falso positivo é maior: revise cada item.",
-                    app.name
-                );
-                self.confirm = Some((text, Pending::Forced(app.clone())));
+                self.preview(&ctx, app.clone());
             }
-            for blocker in self.blockers.clone() {
-                card(ui, |ui| {
-                    ui.add(egui::Label::new(&blocker.description).wrap());
-                    ui.add(egui::Label::new(RichText::new(&blocker.suggestion).weak()).wrap());
-                    ui.horizontal_wrapped(|ui| match &blocker.action {
-                        Action::Process { .. } => {
-                            if ui.button("Fechar").clicked() {
-                                let text = format!("Pedir ao programa que feche? {}", blocker.description);
-                                self.confirm = Some((text, Pending::Resolve(blocker.action.clone())));
+            ui.add_space(6.0);
+
+            // Botão comum em vez de cabeçalho recolhível: assim leitores de tela conseguem acioná-lo.
+            let open = self.show_trouble;
+            let mark = if open { "▾" } else { "▸" };
+            let toggle = egui::Button::new(title(format!("{mark} Problemas para desinstalar?"))).frame_when_inactive(false);
+            if ui.add(toggle).clicked() {
+                self.show_trouble = !open;
+            }
+            if open {
+                if ui.button("O que está bloqueando?").clicked() {
+                    self.check_blockers(&ctx, app.clone());
+                }
+                if ui.button("Reiniciar e tentar de novo").clicked() {
+                    let text = "Reiniciar o computador em 30 s e reabrir o LimpaTotal no próximo logon? Salve seu trabalho antes.";
+                    self.confirm = Some((text.into(), Pending::Reboot(app.id.clone())));
+                }
+                if app.source != Source::Store
+                    && ui.button("Remoção forçada").on_hover_text("Para desinstaladores quebrados").clicked()
+                {
+                    let text = format!(
+                        "Pular o desinstalador e procurar os restos de \"{}\"? Use quando ele está quebrado. O risco de falso positivo é maior: revise cada item.",
+                        app.name
+                    );
+                    self.confirm = Some((text, Pending::Forced(app.clone())));
+                }
+                for blocker in self.blockers.clone() {
+                    card(ui, |ui| {
+                        ui.add(egui::Label::new(&blocker.description).wrap());
+                        ui.add(egui::Label::new(RichText::new(&blocker.suggestion).weak()).wrap());
+                        ui.horizontal_wrapped(|ui| match &blocker.action {
+                            Action::Process { .. } => {
+                                if ui.button("Fechar").clicked() {
+                                    let text = format!("Pedir ao programa que feche? {}", blocker.description);
+                                    self.confirm = Some((text, Pending::Resolve(blocker.action.clone())));
+                                }
+                                if ui.button("Encerrar à força").clicked() {
+                                    let text = "Encerrar o processo sem salvar? Trabalho não salvo será perdido.";
+                                    self.confirm = Some((text.into(), Pending::Kill(blocker.action.clone())));
+                                }
                             }
-                            if ui.button("Encerrar à força").clicked() {
-                                let text = "Encerrar o processo sem salvar? Trabalho não salvo será perdido.";
-                                self.confirm = Some((text.into(), Pending::Kill(blocker.action.clone())));
+                            Action::Startup(_) => {
+                                if ui.button("Desativar (pode ser desfeito em Backups)").clicked() {
+                                    let text = format!("Desativar? {}", blocker.description);
+                                    self.confirm = Some((text, Pending::Resolve(blocker.action.clone())));
+                                }
                             }
-                        }
-                        Action::Startup(_) => {
-                            if ui.button("Desativar (pode ser desfeito em Backups)").clicked() {
-                                let text = format!("Desativar? {}", blocker.description);
-                                self.confirm = Some((text, Pending::Resolve(blocker.action.clone())));
-                            }
-                        }
-                        Action::None => {}
+                            Action::None => {}
+                        });
                     });
-                });
+                }
             }
+            ui.add_space(6.0);
         }
         ui.add_space(6.0);
 
@@ -236,7 +244,12 @@ impl Gui {
         }
         let (by, descending) = self.sort;
         sort_apps(&mut shown, by, descending, |a| self.size_kb(a));
-        let noun = if store { "apps da Store" } else { "programas" };
+        let noun = match (store, shown.len()) {
+            (true, 1) => "app da Store",
+            (true, _) => "apps da Store",
+            (false, 1) => "programa",
+            (false, _) => "programas",
+        };
         ui.label(RichText::new(format!("{} {noun}", shown.len())).weak());
 
         // Com o painel aberto, o que ele já mostra sai da tabela.

@@ -393,6 +393,10 @@ impl Gui {
     }
 
     fn scan_app(&mut self, ctx: &egui::Context, app: App, run_uninstaller: bool) {
+        if let Err(e) = app.ensure_removable() {
+            self.log.push(e);
+            return;
+        }
         let others = self.others(&app);
         let root = self.root.clone().ok();
         let label = if run_uninstaller { "Executando o desinstalador…" } else { "Procurando resíduos…" };

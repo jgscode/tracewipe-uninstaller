@@ -212,7 +212,7 @@ pub fn autostart(dir: &Path) -> Vec<Target> {
 pub fn removable(target: &Target, others: &[App]) -> bool {
     match target {
         Target::Path(p) => p.exists() && protect::check_path(p, others).is_ok(),
-        Target::Key(k) => k.exists() && protect::check_key(k).is_ok(),
+        Target::Key(k) => k.exists() && protect::check_key(k, others).is_ok(),
         Target::Value { key, name } => {
             protect::check_value(key, name).is_ok()
                 && key.open(winreg::enums::KEY_READ).is_ok_and(|k| k.get_raw_value(name).is_ok())
@@ -322,6 +322,9 @@ pub fn scan_at(app: &App, others: &[App], known: Option<(PathBuf, Confidence)>) 
     if let Some((ref dir, confidence)) = known {
         let keeps_data = may_hold_data(dir);
         found.add(Target::Path(dir.clone()), "pasta de instalação", confidence, keeps_data);
+        for key in crate::refs::classes(dir) {
+            found.add(Target::Key(key), "registro que executa um arquivo do programa", Confidence::Medium, false);
+        }
         for target in autostart(dir) {
             found.add(target, "aponta para a pasta de instalação", confidence, false);
         }

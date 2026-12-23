@@ -112,8 +112,73 @@ pub fn check_path(path: &Path, others: &[App]) -> Result<(), String> {
     Ok(())
 }
 
+/// Classes compartilhadas por todos os programas: só um verbo (`shell\x`) pode sair.
+pub const SHARED_CLASSES: [&str; 6] = ["*", "directory", r"directory\background", "drive", "folder", "allfilesystemobjects"];
+
+/// ProgID ou protocolo que pertence a um programa: não é extensão, estrutura nem coisa do Windows.
+pub fn own_class(name: &str) -> bool {
+    const STRUCTURAL: [&str; 21] = [
+        "*", "directory", "drive", "folder", "allfilesystemobjects", "systemfileassociations", "applications", "clsid",
+        "interface", "typelib", "appid", "unknown", "http", "https", "ftp", "mailto", "local settings", "wow6432node",
+        "mime", "shell", "extensions",
+    ];
+    let name = name.to_lowercase();
+    !STRUCTURAL.contains(&name.as_str())
+        && !["ms-", "microsoft.", "windows."].iter().any(|p| name.starts_with(p))
+        && !name.starts_with('.')
+        // `txtfile`, `exefile`, `htmlfile`…: tipos do sistema que programas só redirecionam.
+        && !name.ends_with("file")
+}
+
+/// Os únicos formatos de `Software\Classes` que podem sair; `rest` vem em minúsculas.
+fn class_shape(rest: &str) -> bool {
+    match rest.split('\\').collect::<Vec<_>>().as_slice() {
+        [name] => own_class(name),
+        ["applications", _] => true,
+        ["clsid", id] => id.starts_with('{'),
+        ["systemfileassociations", _, "shell", _] | ["directory", "background", "shell", _] => true,
+        [class, "shell", _] => SHARED_CLASSES.contains(class),
+        _ => false,
+    }
+}
+
+/// Arquivos que a chave executa (comandos do `shell`) ou carrega (servidores COM).
+pub fn class_programs(key: &RegPath) -> Vec<PathBuf> {
+    let command = |k: RegPath| crate::uninstall::split_command(&k.string("")).map(|(exe, _)| PathBuf::from(exe));
+    let parts: Vec<&str> = key.path.split('\\').collect();
+    if parts.len() > 2 && parts[parts.len() - 2].eq_ignore_ascii_case("shell") {
+        return command(key.child("command")).into_iter().collect();
+    }
+    let shell = key.child("shell");
+    let mut found: Vec<PathBuf> =
+        shell.subkeys().iter().filter_map(|verb| command(shell.child(verb).child("command"))).collect();
+    found.extend(command(key.child("LocalServer32")));
+    let library = key.child("InprocServer32").string("");
+    if !library.is_empty() {
+        found.push(PathBuf::from(library.trim_matches('"')));
+    }
+    found
+}
+
+/// Uma chave de classe só sai se tudo o que ela executa estiver fora do Windows e dos outros programas.
+fn check_class(key: &RegPath, rest: &str, others: &[App]) -> Result<(), String> {
+    let deny = || Err(format!("{key}: classe protegida ou compartilhada"));
+    let programs = class_programs(key);
+    let foreign = |p: &PathBuf| {
+        !p.is_absolute()
+            || is_within(p, &windir())
+            || others.iter().filter_map(|a| a.location.as_ref()).any(|loc| {
+                !protected_roots().iter().any(|r| is_within(r, loc)) && is_within(p, loc)
+            })
+    };
+    if !class_shape(rest) || programs.is_empty() || programs.iter().any(foreign) {
+        return deny();
+    }
+    Ok(())
+}
+
 /// Só permite chaves próprias de um programa; nada estrutural do Windows.
-pub fn check_key(key: &RegPath) -> Result<(), String> {
+pub fn check_key(key: &RegPath, others: &[App]) -> Result<(), String> {
     let deny = || Err(format!("{key}: chave protegida"));
     let lower = key.path.to_lowercase();
     let parts: Vec<&str> = lower.split('\\').collect();
@@ -126,6 +191,9 @@ pub fn check_key(key: &RegPath) -> Result<(), String> {
         if let Some(rest) = lower.strip_prefix(allowed) {
             return if rest.contains('\\') { deny() } else { Ok(()) };
         }
+    }
+    if let Some(rest) = lower.strip_prefix(r"software\classes\") {
+        return check_class(key, rest, others);
     }
     const SHARED: [&str; 7] = ["microsoft", "classes", "policies", "wow6432node", "windows", "clients", "registeredapplications"];
     if SHARED.contains(&parts[1]) {
@@ -254,10 +322,10 @@ mod tests {
     fn blocks_shared_registry_keys() {
         let k = |p: &str| RegPath::new(Hive::Hklm, false, p);
         for p in ["SOFTWARE", r"SOFTWARE\Microsoft\Windows", r"SOFTWARE\Classes\CLSID", r"SYSTEM\Select", UNINSTALL] {
-            assert!(check_key(&k(p)).is_err(), "{p}");
+            assert!(check_key(&k(p), &[]).is_err(), "{p}");
         }
-        assert!(check_key(&k(r"SOFTWARE\Empresa\App")).is_ok());
-        assert!(check_key(&k(&format!(r"{UNINSTALL}\MeuApp"))).is_ok());
+        assert!(check_key(&k(r"SOFTWARE\Empresa\App"), &[]).is_ok());
+        assert!(check_key(&k(&format!(r"{UNINSTALL}\MeuApp")), &[]).is_ok());
         assert!(check_value(&k(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run"), "App").is_ok());
         assert!(check_value(&k(r"SOFTWARE\Empresa"), "App").is_err());
     }

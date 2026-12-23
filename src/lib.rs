@@ -6,6 +6,7 @@ pub mod mcp;
 pub mod media;
 pub mod monitor;
 pub mod protect;
+pub mod refs;
 pub mod remove;
 pub mod scan;
 pub mod shell;

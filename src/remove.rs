@@ -219,7 +219,7 @@ fn remove_one(target: &Target, others: &[App], session: &mut Option<Session>) ->
             }
         }
         Target::Key(key) => {
-            protect::check_key(key)?;
+            protect::check_key(key, others)?;
             if !key.exists() {
                 return Ok("já não existia".into());
             }

@@ -217,7 +217,10 @@ pub fn merge(root: &Path, app: &App, others: &[App], residues: &mut Vec<Residue>
             continue;
         }
         for target in record.created {
-            if residues.iter().any(|r| r.target == target) || !scan::removable(&target, others) {
+            // Classes criadas no período podem ser de outro processo: só a varredura, que exige
+            // um comando dentro da pasta do programa, as oferece.
+            let class = matches!(&target, Target::Key(k) if k.path.to_lowercase().starts_with(r"software\classes"));
+            if class || residues.iter().any(|r| r.target == target) || !scan::removable(&target, others) {
                 continue;
             }
             // Outros processos também escrevem durante a instalação: nunca vem pré-marcado.

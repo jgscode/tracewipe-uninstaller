@@ -1,4 +1,5 @@
 //! Janela do LimpaTotal. Tudo que demora roda em outra thread e devolve uma atualização de estado.
+mod filters;
 mod theme;
 mod views;
 
@@ -8,10 +9,11 @@ use limpatotal::features::{self, Feature};
 use limpatotal::inventory::{self, App, Field, Source};
 use limpatotal::remove::{self, Backup, Target};
 use limpatotal::scan::{self, Residue, Risk};
-use limpatotal::{media, monitor, protect, sys, uninstall};
+use limpatotal::{media, monitor, protect, sys, uninstall, usage};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::time::SystemTime;
 
 type Update = Box<dyn FnOnce(&mut Gui, &egui::Context) + Send>;
 
@@ -36,6 +38,14 @@ impl Tab {
 enum Media {
     Icon(String, media::Icon),
     Size(String, u64),
+    Usage(Usage),
+}
+
+/// Último uso de cada programa com registro, e desde quando há registros.
+#[derive(Default)]
+struct Usage {
+    last: HashMap<String, SystemTime>,
+    since: Option<SystemTime>,
 }
 
 /// `Ok(Some)` = concluído sozinho; `Ok(None)` = nada a informar.
@@ -125,6 +135,17 @@ fn load_media(apps: Vec<App>, send: impl Fn(Media) -> bool) {
         {
             return;
         }
+    }
+    let records = usage::Records::collect();
+    let last = apps
+        .iter()
+        .filter_map(|app| {
+            let others: Vec<App> = apps.iter().filter(|a| a.id != app.id).cloned().collect();
+            Some((app.id.clone(), records.last_use(app, &others)?))
+        })
+        .collect();
+    if !send(Media::Usage(Usage { last, since: records.since() })) {
+        return;
     }
     for app in apps.into_iter().filter(|a| a.size_kb.is_none()) {
         let Some(dir) = &app.location else { continue };
@@ -243,6 +264,9 @@ pub struct Gui {
     features: Option<Vec<Feature>>,
     filter: String,
     field: Field,
+    filters: filters::Filters,
+    /// `None` enquanto os registros de uso são lidos.
+    usage: Option<Usage>,
     icons: HashMap<String, egui::TextureHandle>,
     sizes: HashMap<String, u64>,
     media: Option<Receiver<Media>>,
@@ -278,6 +302,8 @@ impl Gui {
             features: None,
             filter: String::new(),
             field: Field::All,
+            filters: filters::Filters::default(),
+            usage: None,
             icons: HashMap::new(),
             sizes: HashMap::new(),
             media: None,
@@ -366,6 +392,7 @@ impl Gui {
                         let texture = ctx.load_texture(&id, image, egui::TextureOptions::LINEAR);
                         self.icons.insert(id, texture);
                     }
+                    Ok(Media::Usage(usage)) => self.usage = Some(usage),
                     Ok(Media::Size(id, kb)) => {
                         self.sizes.insert(id, kb);
                     }

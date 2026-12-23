@@ -1,4 +1,5 @@
 //! As telas. Só desenham e disparam as ações definidas em `gui.rs`.
+use super::filters::{LastUse, day};
 use super::theme::{self, badge, card, danger, empty_state, primary, title};
 use super::{Gui, Leftovers, Pending, RowAction, SortBy, Tab, endangered, mark_all, mark_recommended, marked_kb, size_text, sort_apps, web_url};
 use eframe::egui::{self, RichText, vec2};
@@ -10,6 +11,7 @@ use limpatotal::remove::{self, Backup, Target};
 use limpatotal::scan::{Residue, Risk};
 use limpatotal::{monitor, shell};
 use std::path::PathBuf;
+use std::time::SystemTime;
 use std::collections::HashMap;
 
 const ROW: f32 = 34.0;
@@ -17,7 +19,7 @@ const ROW: f32 = 34.0;
 /// Campo de busca com ícone; Ctrl+F leva o cursor até ele.
 fn search_box(ui: &mut egui::Ui, text: &mut String, hint: &str) {
     let by = ui.label(theme::icon(theme::SEARCH, 15.0).weak());
-    let width = (ui.available_width() - 405.0).clamp(140.0, 420.0);
+    let width = (ui.available_width() - 500.0).clamp(140.0, 420.0);
     let field = ui
         .add(egui::TextEdit::singleline(text).hint_text(hint).desired_width(width).margin(vec2(10.0, 6.0)))
         .labelled_by(by.id)
@@ -109,6 +111,7 @@ impl Gui {
         let ctx = ui.ctx().clone();
         ui.horizontal(|ui| {
             search_box(ui, &mut self.filter, "Procurar um programa");
+            self.filters.menu(ui, self.usage.as_ref().and_then(|u| u.since));
             let by = ui.label(RichText::new("Buscar por").weak());
             egui::ComboBox::from_id_salt("campo")
                 .selected_text(self.field.label())
@@ -227,12 +230,17 @@ impl Gui {
 
         let estimated = if app.date_estimated && !app.install_date.is_empty() { " (estimada)" } else { "" };
         let location = app.location.as_ref().map(|l| l.display().to_string()).unwrap_or_default();
+        let last_use = match &self.usage {
+            None => "calculando…".to_string(),
+            Some(_) => self.last_used(app).map_or("sem registro".into(), day),
+        };
         card(ui, |ui| {
             for (label, value) in [
                 ("Versão", app.version.clone()),
                 ("Tamanho", self.size_of(app)),
                 ("Plataforma", app.platform.clone()),
                 ("Instalado em", format!("{}{estimated}", app.date_br())),
+                ("Último uso", last_use),
                 ("Tipo", type_name(&app.source).to_string()),
                 ("Pasta", location),
                 ("Comentário", app.comment.clone()),
@@ -257,16 +265,35 @@ impl Gui {
         });
     }
 
+    fn last_used(&self, app: &App) -> Option<SystemTime> {
+        self.usage.as_ref()?.last.get(&app.id).copied()
+    }
+
     fn table(&mut self, ui: &mut egui::Ui) {
         let store = self.tab == Tab::Store;
+        // Filtro de uso sem os registros ainda lidos mostraria uma lista vazia enganosa.
+        if self.filters.last_use != LastUse::Any && self.usage.is_none() && !self.apps.is_empty() {
+            loading(ui, "Lendo os registros de uso…");
+            return;
+        }
+        let now = SystemTime::now();
         let mut shown: Vec<&App> = self
             .apps
             .iter()
             .filter(|a| (a.source == Source::Store) == store && a.matches(self.field, &self.filter))
+            .filter(|a| self.filters.matches(a, self.last_used(a), now))
             .collect();
         if shown.is_empty() {
             if self.apps.is_empty() && self.busy.is_some() {
                 loading(ui, "Listando os programas instalados…");
+            } else if self.filters.active() > 0 {
+                let note = "O filtro só mostra o que os registros do Windows permitem afirmar.";
+                empty_state(ui, theme::SEARCH, "Nenhum programa com esse filtro", note);
+                ui.vertical_centered(|ui| {
+                    if ui.button("Limpar filtros").clicked() {
+                        self.filters = Default::default();
+                    }
+                });
             } else if self.filter.trim().is_empty() {
                 empty_state(ui, theme::PACKAGE, "Nenhum programa aqui", "Use \"Atualizar\" para listar de novo.");
             } else {
@@ -282,7 +309,13 @@ impl Gui {
             (false, 1) => "programa",
             (false, _) => "programas",
         };
-        ui.label(RichText::new(format!("{} {noun}", shown.len())).weak());
+        let count = format!("{} {noun}", shown.len());
+        // As etiquetas mudam `self.filters`, que não empresta nada da lista.
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(count).weak());
+            self.filters.chips(ui);
+        });
+        let with_use = self.filters.last_use != LastUse::Any;
 
         // Com o painel aberto, o que ele já mostra sai da tabela.
         let compact = self.selected_app().is_some();
@@ -293,6 +326,10 @@ impl Gui {
             ("Tamanho", 112.0, Some(SortBy::Size)),
             ("Instalado em", 110.0, Some(SortBy::Date)),
         ];
+        // Com o filtro, a data que o justifica aparece logo depois do nome.
+        if with_use {
+            columns.insert(1, ("Último uso", 110.0, None));
+        }
         if !compact {
             columns.extend([("Plataforma", 80.0, None), ("Site", 150.0, None), ("Comentário", 160.0, None)]);
         }
@@ -360,6 +397,7 @@ impl Gui {
                             }
                             let size = self.size_of(app);
                             let (text, approximate) = match column {
+                                "Último uso" => (self.last_used(app).map_or("sem registro".into(), day), None),
                                 "Versão" => (app.version.clone(), None),
                                 "Empresa" => (app.publisher.clone(), None),
                                 "Tamanho" => (size, Some("~ medido na pasta, não declarado pelo programa")),

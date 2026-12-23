@@ -177,10 +177,7 @@ impl Field {
 impl App {
     /// Data como se lê aqui: DD/MM/AAAA.
     pub fn date_br(&self) -> String {
-        match self.install_date.split('-').collect::<Vec<_>>()[..] {
-            [y, m, d] => format!("{d}/{m}/{y}"),
-            _ => String::new(),
-        }
+        br_date(&self.install_date)
     }
 
     pub fn matches(&self, field: Field, query: &str) -> bool {
@@ -199,6 +196,14 @@ impl App {
             Field::Website => has(&self.website),
             Field::Comment => has(&self.comment),
         }
+    }
+}
+
+/// `AAAA-MM-DD` como se lê aqui; vazio se não for uma data.
+pub fn br_date(iso: &str) -> String {
+    match iso.split('-').collect::<Vec<_>>()[..] {
+        [y, m, d] => format!("{d}/{m}/{y}"),
+        _ => String::new(),
     }
 }
 

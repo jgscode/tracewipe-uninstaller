@@ -1,0 +1,37 @@
+# LimpaTotal
+
+Desinstalador para Windows 10/11: roda o desinstalador oficial, procura resíduos e remove o que você aprovar.
+
+```
+cargo build --release
+```
+
+- `target\release\limpatotal.exe`: janela gráfica (pede administrador; o build de depuração não pede).
+- `target\release\limpatotal-mcp.exe`: servidor MCP para agentes de IA.
+
+## Uso por agentes (MCP, stdio)
+
+```
+claude mcp add limpatotal -- D:\Projects\_claude\limpatotal\target\release\limpatotal-mcp.exe
+```
+
+Sem argumentos o servidor só lê. Para permitir alterações, acrescente `--permitir-alteracoes`
+depois do caminho. Para operar em programas da máquina toda, o cliente MCP precisa estar em um
+terminal de administrador.
+
+Ferramentas: `list_apps`, `find_blockers`, `scan_leftovers`, `uninstall_app`, `remove_leftovers`,
+`resolve_blocker`, `list_backups`, `restore_backup`, `monitor_start`, `monitor_finish`.
+A remoção só aceita itens de um plano de varredura e sempre usa quarentena. Reiniciar o
+computador e esvaziar backups só existem na janela.
+
+## Limites
+
+- Não há garantia de "todos os rastros": os resíduos são deduzidos por pasta, nome e fabricante,
+  ou pelo monitor. Documentos, Prefetch, logs de eventos e Amcache não são tocados.
+- O ponto de restauração não recupera documentos nem AppData, e o Windows limita a um por 24 h.
+- O backup do registro não preserva permissões das chaves. Serviço restaurado exige reinício.
+- Se a elevação usar a senha de outra conta, HKCU e AppData serão os dela, não os seus.
+- "Reiniciar e tentar de novo" cria uma tarefa elevada que aponta para o executável. Instale-o em
+  uma pasta que só administradores possam alterar, como `Arquivos de Programas`.
+- A quarentena fica em `%ProgramFiles%\LimpaTotal\dados` (elevado) ou `%LOCALAPPDATA%\LimpaTotal\dados`.
+  Sessões elevadas e não elevadas não se enxergam.

@@ -1,4 +1,8 @@
-# LimpaTotal
+# TraceWipe
+
+Chamava-se **LimpaTotal** até a 0.1.0; a pasta do projeto ainda tem esse nome. O nome antigo aparece no
+código só para migrar e proteger dados de instalações anteriores (`sys::LEGACY_NAME`, verbo legado em
+`shell.rs`, raízes em `protect.rs`): não remova.
 
 Desinstalador para Windows 10/11 em Rust, no estilo do Revo Uninstaller: roda o desinstalador
 oficial, procura resíduos e remove o que a pessoa aprovar. Tem janela gráfica (egui) e um
@@ -66,19 +70,22 @@ Até 2026-12-23. O detalhe de cada item está no `git log`.
 | Marcar todos | marca todos os resíduos, menos o grupo "Preservar" e pastas que o contêm | `9201d52` |
 | Espaço | tamanho de cada arquivo ou pasta, medido em segundo plano, e total dos marcados | 2026-12-23 |
 | Último uso | estimativa por UserAssist, Prefetch e processos abertos; filtro, coluna e detalhe | `c5b72b5`, 2026-12-23 |
+| Sobre | versão, autor, licença, repositório e pasta de dados (vêm do `Cargo.toml`) | 0.1.0 |
+| Instalador | Inno Setup; mantém os backups ao desinstalar; o app não desinstala a si mesmo | 0.1.0 |
 
 ## Comandos
 
 ```
 cargo build                    # depuração: não pede administrador
-cargo build --release          # limpatotal.exe (pede administrador) e limpatotal-mcp.exe
-cargo test                     # em 2026-12-23: 38 na biblioteca + 5 na janela
+cargo build --release          # tracewipe.exe (pede administrador) e tracewipe-mcp.exe
+cargo test                     # em 2026-12-23: 40 na biblioteca + 5 na janela
 cargo clippy --all-targets     # precisa ficar sem avisos
+.\installer\build.ps1          # instalador em target\installer (exige Inno Setup 6)
 ```
 
 - O release falha com "Acesso negado (os error 5)" se o app estiver aberto. **Peça para fechar;
   não encerre o processo**, pode haver trabalho em andamento.
-- O manifesto de administrador é só do `limpatotal` em release (`build.rs`). Não o ponha no MCP
+- O manifesto de administrador é só do `tracewipe` em release (`build.rs`). Não o ponha no MCP
   nem nos testes: falhariam com o erro 740.
 - Não há `rustfmt.toml`; as linhas vão até cerca de 120 colunas. Siga o estilo vizinho.
 - Versões: Rust edição 2024, `eframe`/`egui_extras` 0.38, `windows-sys` 0.101, `winreg` 0.56,
@@ -87,6 +94,8 @@ cargo clippy --all-targets     # precisa ficar sem avisos
 
 ## Git
 
+- Versão no `Cargo.toml`; cada versão publicada ganha tag anotada `vX.Y.Z` em `main`. Licença MIT.
+- O remoto e o push são decisão do dono do repositório.
 - Trabalho em `dev`; `main` avança por fast-forward quando build, testes e clippy passam.
 - Um commit por unidade lógica: `<type>(<scope>): <descrição>`, inglês, imperativo, até 50
   caracteres, sem corpo salvo necessidade. Adicione os arquivos pelo nome, nunca `git add .`.
@@ -111,21 +120,22 @@ cargo clippy --all-targets     # precisa ficar sem avisos
 | `media.rs` | ícones, plataforma do PE, tamanho de pasta |
 | `sys.rs` | elevação, pasta de dados, ponto de restauração, reinício com retomada |
 | `mcp.rs` | servidor MCP (JSON-RPC por stdio, escrito à mão) |
+| `installer/` | `tracewipe.iss` e `build.ps1`; o `AppId` tem de ser igual a `inventory::APP_ID` |
 | `main.rs` | janela; argumentos `--retomar` e `--monitorar "instalador"` |
 | `gui.rs` | estado, ações, navegação, diálogos, testes da janela |
 | `gui/views.rs` | as telas (só desenham e chamam ações de `gui.rs`) |
 | `gui/filters.rs` | menu "Filtros"; filtro novo = campo em `Filters`, `matches`, `chips` e seção em `menu` |
 | `gui/theme.rs` | cores claro/escuro, fontes do Windows, espaçamento, componentes |
 
-Pasta de dados (quarentena e monitor): `%ProgramFiles%\LimpaTotal\dados` quando elevado
-(com ACL só para administradores), senão `%LOCALAPPDATA%\LimpaTotal\dados`.
+Pasta de dados (quarentena e monitor): `%ProgramFiles%\TraceWipe\dados` quando elevado
+(com ACL só para administradores), senão `%LOCALAPPDATA%\TraceWipe\dados`.
 
 ## Regras de segurança (invariantes)
 
 Um erro aqui apaga dados de verdade.
 
 1. Nada é apagado fora de `remove.rs`, e todo alvo passa por `protect.rs`: raízes do sistema e
-   do perfil, junctions, pastas de outros programas, outros perfis e o próprio LimpaTotal são
+   do perfil, junctions, pastas de outros programas, outros perfis e o próprio TraceWipe são
    recusados. Caminho com menos de dois níveis (`D:\Algo`) também.
 2. `uninstall_and_scan` lê a pasta de instalação **antes** de desinstalar. A varredura só roda se
    `Outcome::allows_scan()`.
@@ -188,6 +198,7 @@ Um erro aqui apaga dados de verdade.
 
 ## Nunca verificado de ponta a ponta
 
+Instalar, abrir e desinstalar pelo instalador (só a compilação foi testada).
 Desinstalação real (clássica, MSI, Store) e remoção real pela janela; ponto de restauração;
 reiniciar e retomar; restaurar serviço ou tarefa; monitorar um `.msi` real; seletor de arquivo;
 UAC a partir do Explorer; ativar/desativar recurso do Windows; teclas Enter/Esc físicas no

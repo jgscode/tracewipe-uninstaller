@@ -223,7 +223,9 @@ pub fn merge(root: &Path, app: &App, others: &[App], residues: &mut Vec<Residue>
             // Outros processos também escrevem durante a instalação: nunca vem pré-marcado.
             let user_data = matches!(&target, Target::Path(p)
                 if ["APPDATA", "LOCALAPPDATA"].iter().filter_map(|v| env_path(v)).any(|b| is_within(p, &b)));
+            let keep = scan::is_project(&target);
             residues.push(Residue {
+                keep,
                 target,
                 evidence: format!("criado durante a instalação monitorada \"{}\"", record.name),
                 confidence: Confidence::Medium,

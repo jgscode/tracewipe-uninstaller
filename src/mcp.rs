@@ -51,7 +51,7 @@ fn tools() -> Value {
              json!({ "app_id": id, "forced": { "type": "boolean" } }), &["app_id"]),
         tool("uninstall_app", "Executa o desinstalador oficial (irreversível; pode abrir janelas que o usuário precisa responder) e varre os resíduos. Apps da Store perdem os dados locais: exigem accept_data_loss=true.",
              json!({ "app_id": id, "accept_data_loss": { "type": "boolean" } }), &["app_id"]),
-        tool("remove_leftovers", "Move para a quarentena os itens escolhidos de um plano. Confirme com o usuário antes, sobretudo itens com user_data=true.",
+        tool("remove_leftovers", "Move para a quarentena os itens escolhidos de um plano. Confirme com o usuário antes, sobretudo itens com user_data=true. risk=High é para preservar (pode ser trabalho da pessoa ou compartilhado): só remova se ela pedir aquele item.",
              json!({ "plan_id": text, "item_ids": { "type": "array", "items": { "type": "integer" } } }), &["plan_id", "item_ids"]),
         tool("resolve_blocker", "Resolve um bloqueio listado por find_blockers. force=true encerra sem salvar.",
              json!({ "app_id": id, "blocker_id": { "type": "integer" }, "description": text, "force": { "type": "boolean" } }),
@@ -69,7 +69,7 @@ fn describe(items: &[Residue]) -> Vec<Value> {
         .enumerate()
         .map(|(i, r)| {
             json!({ "item_id": i, "target": r.target.to_string(), "evidence": r.evidence,
-                    "confidence": r.confidence, "user_data": r.user_data, "recommended": r.preselected() })
+                    "confidence": r.confidence, "user_data": r.user_data, "risk": r.risk(), "recommended": r.preselected() })
         })
         .collect()
 }
@@ -185,6 +185,14 @@ impl Server {
                 if targets.len() > list.len() {
                     list.push(format!("… e mais {}", targets.len() - list.len()));
                 }
+                let kept: Vec<String> = items
+                    .iter()
+                    .filter(|r| r.risk() == scan::Risk::High && targets.contains(&r.target))
+                    .map(|r| r.target.to_string())
+                    .collect();
+                if !kept.is_empty() {
+                    list.insert(0, format!("ATENÇÃO, itens a preservar:\n{}\n", kept.join("\n")));
+                }
                 self.approve(format!(
                     "Remover {} itens de \"{}\" (vão para a quarentena)?\n\n{}",
                     targets.len(),
@@ -261,7 +269,7 @@ mod tests {
         let mut server = Server::new(true, std::env::temp_dir());
         server.confirm = |_| false;
         let target = crate::remove::Target::Path(r"C:\nao\existe".into());
-        let item = Residue { target, evidence: String::new(), confidence: scan::Confidence::High, user_data: false };
+        let item = Residue { target, evidence: String::new(), confidence: scan::Confidence::High, user_data: false, keep: false };
         server.plans.insert("p".into(), (App::default(), vec![item]));
         let line = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"remove_leftovers","arguments":{"plan_id":"p","item_ids":[0]}}}"#;
         let reply = server.handle(line).unwrap();

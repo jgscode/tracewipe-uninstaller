@@ -45,6 +45,9 @@ computador e esvaziar backups só existem na janela.
 - O ponto de restauração não recupera documentos nem AppData, e o Windows limita a um por 24 h.
 - Produtos da Microsoft marcados como não removíveis (`NoRemove`, como o Edge) aparecem como
   protegidos: a janela e o MCP não os desinstalam nem forçam a remoção.
+- Cada resíduo tem um risco. Só o baixo vem marcado. O alto fica no grupo "Preservar": projetos
+  (pastas com `.git`) e pastas vizinhas da instalação, fora dos locais padrão, que citam o nome
+  do programa. Vizinhas soltas na raiz de um disco (`D:\Algo`) não são listadas.
 - O backup do registro não preserva permissões das chaves. Serviço restaurado exige reinício.
 - Se a elevação usar a senha de outra conta, HKCU e AppData serão os dela, não os seus.
 - "Reiniciar e tentar de novo" cria uma tarefa elevada que aponta para o executável. Instale-o em

@@ -21,11 +21,32 @@ pub struct Residue {
     pub confidence: Confidence,
     /// Pode conter configurações, saves ou projetos da pessoa.
     pub user_data: bool,
+    /// Pode ser trabalho da pessoa ou algo compartilhado, e não sobra do programa.
+    pub keep: bool,
+}
+
+/// O que se perde se o item for removido por engano.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
+pub enum Risk {
+    Low,
+    Medium,
+    /// Categoria "Preservar".
+    High,
 }
 
 impl Residue {
+    pub fn risk(&self) -> Risk {
+        if self.keep {
+            Risk::High
+        } else if self.confidence == Confidence::High && !self.user_data {
+            Risk::Low
+        } else {
+            Risk::Medium
+        }
+    }
+
     pub fn preselected(&self) -> bool {
-        self.confidence == Confidence::High && !self.user_data
+        self.risk() == Risk::Low
     }
 }
 
@@ -213,6 +234,20 @@ fn may_hold_data(dir: &Path) -> bool {
     !standard || ["data", "saves", "userdata", "profiles", "projects"].iter().any(|d| dir.join(d).is_dir())
 }
 
+/// Projeto com histórico próprio: quem criou foi a pessoa, não o instalador.
+pub fn is_project(target: &Target) -> bool {
+    matches!(target, Target::Path(p) if p.join(".git").exists())
+}
+
+/// Pastas ao lado da instalação que citam o programa no nome (ex.: um kit de instalação seu).
+fn neighbours(install: &Path, name: &str) -> Vec<PathBuf> {
+    let Some(parent) = install.parent().filter(|_| name.len() >= 5) else { return Vec::new() };
+    children(parent)
+        .into_iter()
+        .filter(|p| p.is_dir() && norm(p) != norm(install) && simplify(&file_name(p)).contains(name))
+        .collect()
+}
+
 struct Found<'a> {
     list: Vec<Residue>,
     others: &'a [App],
@@ -224,9 +259,10 @@ impl Found<'_> {
         if !removable(&target, self.others) {
             return;
         }
+        let keep = is_project(&target);
         match self.list.iter_mut().find(|r| r.target == target) {
             Some(r) => r.confidence = if confidence > r.confidence { confidence } else { r.confidence },
-            None => self.list.push(Residue { target, evidence: evidence.into(), confidence, user_data }),
+            None => self.list.push(Residue { target, evidence: evidence.into(), confidence, user_data, keep }),
         }
     }
 
@@ -270,17 +306,17 @@ pub fn scan_at(app: &App, others: &[App], known: Option<(PathBuf, Confidence)>) 
         found.add(Target::Key(key.clone()), "registro de desinstalação", Confidence::High, false);
     }
 
-    if let Some((dir, confidence)) = known {
-        let keeps_data = may_hold_data(&dir);
+    if let Some((ref dir, confidence)) = known {
+        let keeps_data = may_hold_data(dir);
         found.add(Target::Path(dir.clone()), "pasta de instalação", confidence, keeps_data);
-        for target in autostart(&dir) {
+        for target in autostart(dir) {
             found.add(target, "aponta para a pasta de instalação", confidence, false);
         }
         for base in shortcut_dirs() {
             for p in children(&base) {
                 let inside = if p.is_dir() { children(&p) } else { vec![p] };
                 for lnk in inside {
-                    if shortcut_mentions(&lnk, &dir) {
+                    if shortcut_mentions(&lnk, dir) {
                         found.add(Target::Path(lnk), "atalho para o programa", confidence, false);
                     }
                 }
@@ -290,7 +326,7 @@ pub fn scan_at(app: &App, others: &[App], known: Option<(PathBuf, Confidence)>) 
             let base = RegPath::new(hive, wow32, APP_PATHS);
             for sub in base.subkeys() {
                 let key = base.child(&sub);
-                if mentions(key.string("").trim_matches('"'), &dir) {
+                if mentions(key.string("").trim_matches('"'), dir) {
                     found.add(Target::Key(key), "App Paths do programa", confidence, false);
                 }
             }
@@ -300,6 +336,23 @@ pub fn scan_at(app: &App, others: &[App], known: Option<(PathBuf, Confidence)>) 
     let (name, publisher) = (simplify(&app.name), vendor(&app.publisher));
     if name.len() < 3 {
         return found.list;
+    }
+
+    // Fora dos locais padrão (ex.: D:\App) as pastas vizinhas costumam ser da pessoa.
+    if let Some((dir, _)) = &known {
+        let standard = ["ProgramFiles", "ProgramFiles(x86)", "ProgramData", "LOCALAPPDATA", "APPDATA"]
+            .iter()
+            .filter_map(|var| env_path(var))
+            .any(|base| is_within(dir, &base));
+        if !standard {
+            for p in neighbours(dir, &name) {
+                let target = Target::Path(p);
+                found.add(target.clone(), "pasta vizinha que cita o programa no nome", Confidence::Low, true);
+                if let Some(r) = found.list.iter_mut().find(|r| r.target == target) {
+                    r.keep = true;
+                }
+            }
+        }
     }
 
     for var in ["ProgramFiles", "ProgramFiles(x86)", "ProgramData"] {
@@ -416,5 +469,28 @@ mod tests {
         assert!(has(Target::Path(dir)), "{items:?}");
         assert!(has(Target::Key(key)), "{items:?}");
         assert!(has(Target::Value { key: run, name: value }), "{items:?}");
+    }
+
+    #[test]
+    fn neighbour_folders_are_listed_and_kept() {
+        let base = std::env::temp_dir().join(format!("limpatotal-vizinhas-{}", std::process::id()));
+        let install = base.join("Unsloth");
+        for dir in ["Unsloth", "QwenUnslothSetup", "Outro"] {
+            fs::create_dir_all(base.join(dir)).unwrap();
+        }
+        assert_eq!(neighbours(&install, "unsloth"), [base.join("QwenUnslothSetup")]);
+        assert!(neighbours(&install, "zip").is_empty());
+        fs::remove_dir_all(&base).unwrap();
+
+        let mut r = Residue {
+            target: Target::Path(install),
+            evidence: String::new(),
+            confidence: Confidence::High,
+            user_data: false,
+            keep: false,
+        };
+        assert!(r.risk() == Risk::Low && r.preselected());
+        r.keep = true;
+        assert!(r.risk() == Risk::High && !r.preselected());
     }
 }

@@ -7,7 +7,7 @@ use limpatotal::blockers::Action;
 use limpatotal::features::{Feature, State};
 use limpatotal::inventory::{App, Field, Source};
 use limpatotal::remove::{self, Backup, Target};
-use limpatotal::scan::{Confidence, Residue};
+use limpatotal::scan::{Residue, Risk};
 use limpatotal::{monitor, shell};
 
 const ROW: f32 = 34.0;
@@ -494,7 +494,9 @@ impl Gui {
                     uninstall = Some(app.clone());
                 }
             });
-            residue_list(ui, items, false);
+            if let Some(dir) = residue_list(ui, items, false) {
+                self.open_in_explorer(dir);
+            }
             if let Some(app) = uninstall {
                 self.confirm_uninstall(app);
             }
@@ -502,7 +504,7 @@ impl Gui {
         }
 
         ui.label(RichText::new(format!("Resíduos de {}", app.name)).heading());
-        ui.label(RichText::new("Só os itens marcados serão removidos. Dados pessoais e itens duvidosos vêm desmarcados.").weak());
+        ui.label(RichText::new("Só os itens marcados serão removidos. Risco médio e alto vêm desmarcados.").weak());
 
         // A barra de ação fica sempre à vista, abaixo da lista.
         let count = items.iter().filter(|i| i.1).count();
@@ -533,6 +535,14 @@ impl Gui {
                     let text = format!("Remover {count} itens");
                     if ui.add_enabled_ui(count > 0, |ui| danger(ui, &text, 180.0)).inner.clicked() {
                         let mut text = format!("Remover {count} itens de \"{}\"?", app.name);
+                        let kept: Vec<String> = items
+                            .iter()
+                            .filter(|i| i.1 && i.0.risk() == Risk::High)
+                            .map(|i| i.0.target.to_string())
+                            .collect();
+                        if !kept.is_empty() {
+                            text.push_str(&format!("\n\nATENÇÃO, itens a preservar:\n{}\n\n", kept.join("\n")));
+                        }
                         if personal > 0 {
                             text.push_str(&format!(" {personal} deles podem conter dados pessoais."));
                         }
@@ -544,7 +554,10 @@ impl Gui {
                 });
             });
         });
-        residue_list(ui, items, true);
+        let open = residue_list(ui, items, true);
+        if let Some(dir) = open {
+            self.open_in_explorer(dir);
+        }
     }
 
     pub(super) fn backups_tab(&mut self, ui: &mut egui::Ui) {
@@ -673,20 +686,24 @@ impl Gui {
 }
 
 /// Resíduos agrupados por tipo. Na prévia (`editable` falso) não há o que marcar.
-fn residue_list(ui: &mut egui::Ui, items: &mut [(Residue, bool)], editable: bool) {
+/// Devolve a pasta que pediram para abrir.
+fn residue_list(ui: &mut egui::Ui, items: &mut [(Residue, bool)], editable: bool) -> Option<std::path::PathBuf> {
     if items.is_empty() {
         empty_state(ui, theme::CLEAN, "Nenhum resíduo encontrado", "Não há nada para limpar.");
-        return;
+        return None;
     }
     let p = theme::palette(ui.visuals().dark_mode);
+    let mut open = None;
     egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-        for (group, heading) in ["Arquivos e pastas", "Registro do Windows", "Serviços", "Tarefas agendadas"].iter().enumerate() {
+        const GROUPS: [&str; 5] = ["Preservar", "Arquivos e pastas", "Registro do Windows", "Serviços", "Tarefas agendadas"];
+        for (group, heading) in GROUPS.iter().enumerate() {
             let of_group = |r: &Residue| {
                 group == match r.target {
-                    Target::Path(_) => 0,
-                    Target::Key(_) | Target::Value { .. } => 1,
-                    Target::Service(_) => 2,
-                    Target::Task(_) => 3,
+                    _ if r.risk() == Risk::High => 0,
+                    Target::Path(_) => 1,
+                    Target::Key(_) | Target::Value { .. } => 2,
+                    Target::Service(_) => 3,
+                    Target::Task(_) => 4,
                 }
             };
             let count = items.iter().filter(|i| of_group(&i.0)).count();
@@ -695,6 +712,9 @@ fn residue_list(ui: &mut egui::Ui, items: &mut [(Residue, bool)], editable: bool
             }
             ui.add_space(4.0);
             ui.label(title(format!("{heading} ({count})")));
+            if group == 0 {
+                ui.label(RichText::new("Pode ser trabalho seu ou algo compartilhado. Abra e confira antes de marcar.").color(p.bad));
+            }
             card(ui, |ui| {
                 for (index, (residue, marked)) in items.iter_mut().filter(|i| of_group(&i.0)).enumerate() {
                     if index > 0 {
@@ -712,10 +732,10 @@ fn residue_list(ui: &mut egui::Ui, items: &mut [(Residue, bool)], editable: bool
                     // A altura da linha vem daqui; sem isso as etiquetas parecem botões.
                     ui.spacing_mut().interact_size.y = 0.0;
                     ui.horizontal_wrapped(|ui| {
-                        let (text, color) = match residue.confidence {
-                            Confidence::High => ("confiança alta", p.good),
-                            Confidence::Medium => ("confiança média", p.warn),
-                            Confidence::Low => ("confiança baixa", ui.visuals().weak_text_color()),
+                        let (text, color) = match residue.risk() {
+                            Risk::Low => ("risco baixo", p.good),
+                            Risk::Medium => ("risco médio", p.warn),
+                            Risk::High => ("risco alto", p.bad),
                         };
                         badge(ui, text, color);
                         if residue.user_data {
@@ -723,8 +743,17 @@ fn residue_list(ui: &mut egui::Ui, items: &mut [(Residue, bool)], editable: bool
                         }
                         ui.label(RichText::new(&residue.evidence).small().weak());
                     });
+                    // Só pasta: o Explorer executaria um arquivo.
+                    if group == 0
+                        && let Target::Path(dir) = &residue.target
+                        && dir.is_dir()
+                        && ui.button("Abrir a pasta").clicked()
+                    {
+                        open = Some(dir.clone());
+                    }
                 }
             });
         }
     });
+    open
 }

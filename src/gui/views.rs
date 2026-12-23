@@ -1,6 +1,6 @@
 //! As telas. Só desenham e disparam as ações definidas em `gui.rs`.
 use super::theme::{self, badge, card, danger, empty_state, primary, title};
-use super::{Gui, Leftovers, Pending, RowAction, SortBy, Tab, mark_all, sort_apps, web_url};
+use super::{Gui, Leftovers, Pending, RowAction, SortBy, Tab, mark_all, marked_kb, size_text, sort_apps, web_url};
 use eframe::egui::{self, RichText, vec2};
 use egui_extras::{Column, TableBuilder};
 use limpatotal::blockers::Action;
@@ -9,6 +9,8 @@ use limpatotal::inventory::{App, Field, Source};
 use limpatotal::remove::{self, Backup, Target};
 use limpatotal::scan::{Residue, Risk};
 use limpatotal::{monitor, shell};
+use std::path::PathBuf;
+use std::collections::HashMap;
 
 const ROW: f32 = 34.0;
 
@@ -478,7 +480,7 @@ impl Gui {
     }
 
     pub(super) fn leftovers_tab(&mut self, ui: &mut egui::Ui) {
-        let Some(Leftovers { app, items, preview }) = &mut self.leftovers else {
+        let Some(Leftovers { app, items, preview, sizes, .. }) = &mut self.leftovers else {
             empty_state(ui, theme::CLEAN, "Nenhuma varredura ainda", "Escolha um programa e desinstale ou veja os resíduos.");
             ui.vertical_centered(|ui| {
                 if primary(ui, "Ir para os programas", 200.0).clicked() {
@@ -501,7 +503,7 @@ impl Gui {
                     uninstall = Some(app.clone());
                 }
             });
-            if let Some(dir) = residue_list(ui, items, false) {
+            if let Some(dir) = residue_list(ui, items, sizes, false) {
                 self.open_in_explorer(dir);
             }
             if let Some(app) = uninstall {
@@ -520,11 +522,11 @@ impl Gui {
         egui::Panel::bottom("acoes").frame(bar).show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 theme::visible_boxes(ui);
-                ui.label(title("Antes de remover, guardar em:"));
-                ui.radio_value(&mut self.backup, Backup::Quarantine, "Quarentena do LimpaTotal");
-                ui.radio_value(&mut self.backup, Backup::RestorePoint, "Ponto de restauração do Windows");
+                ui.label(title("Backup:"));
+                ui.radio_value(&mut self.backup, Backup::Quarantine, "Quarentena");
+                ui.radio_value(&mut self.backup, Backup::RestorePoint, "Ponto de restauração");
                 ui.radio_value(&mut self.backup, Backup::Both, "Os dois");
-                ui.radio_value(&mut self.backup, Backup::None, "Nenhum (apagar de vez)");
+                ui.radio_value(&mut self.backup, Backup::None, "Nenhum");
             });
             match self.backup {
                 Backup::RestorePoint => {
@@ -537,6 +539,15 @@ impl Gui {
                     ui.colored_label(p.bad, "Sem backup: nada do que for removido poderá ser recuperado.");
                 }
                 Backup::Quarantine | Backup::Both => {}
+            }
+            let (kb, missing) = marked_kb(items, sizes);
+            if count > 0 {
+                let size = format!("{}{}", size_text(kb), if missing { " (ainda medindo…)" } else { "" });
+                ui.label(if self.backup.quarantines() {
+                    format!("Marcados: {size} vão para a quarentena; o espaço só é liberado ao excluir o backup.")
+                } else {
+                    format!("Espaço a liberar: cerca de {size}.")
+                });
             }
             ui.horizontal_wrapped(|ui| {
                 if ui.button("Marcar todos").on_hover_text("Os itens de \"Preservar\" são marcados um a um.").clicked() {
@@ -575,7 +586,7 @@ impl Gui {
                 });
             });
         });
-        let open = residue_list(ui, items, true);
+        let open = residue_list(ui, items, sizes, true);
         if let Some(dir) = open {
             self.open_in_explorer(dir);
         }
@@ -708,7 +719,12 @@ impl Gui {
 
 /// Resíduos agrupados por tipo. Na prévia (`editable` falso) não há o que marcar.
 /// Devolve a pasta que pediram para abrir.
-fn residue_list(ui: &mut egui::Ui, items: &mut [(Residue, bool)], editable: bool) -> Option<std::path::PathBuf> {
+fn residue_list(
+    ui: &mut egui::Ui,
+    items: &mut [(Residue, bool)],
+    sizes: &HashMap<PathBuf, u64>,
+    editable: bool,
+) -> Option<PathBuf> {
     if items.is_empty() {
         empty_state(ui, theme::CLEAN, "Nenhum resíduo encontrado", "Não há nada para limpar.");
         return None;
@@ -761,6 +777,10 @@ fn residue_list(ui: &mut egui::Ui, items: &mut [(Residue, bool)], editable: bool
                         badge(ui, text, color);
                         if residue.user_data {
                             badge(ui, "pode ter dados pessoais", p.bad);
+                        }
+                        if let Target::Path(path) = &residue.target {
+                            let text = sizes.get(path).map_or("medindo…".into(), |kb| size_text(*kb));
+                            ui.label(RichText::new(text).small().strong());
                         }
                         ui.label(RichText::new(&residue.evidence).small().weak());
                     });

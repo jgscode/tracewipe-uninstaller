@@ -6,7 +6,7 @@ use eframe::egui;
 use limpatotal::blockers::{self, Action, Blocker};
 use limpatotal::features::{self, Feature};
 use limpatotal::inventory::{self, App, Field, Source};
-use limpatotal::remove::{self, Backup};
+use limpatotal::remove::{self, Backup, Target};
 use limpatotal::scan::{self, Residue, Risk};
 use limpatotal::{media, monitor, protect, sys, uninstall};
 use std::collections::HashMap;
@@ -46,6 +46,27 @@ struct Leftovers {
     items: Vec<(Residue, bool)>,
     /// Varredura antes de desinstalar: somente leitura.
     preview: bool,
+    /// KB de cada arquivo ou pasta, medidos em segundo plano.
+    sizes: HashMap<PathBuf, u64>,
+    measuring: Option<Receiver<(PathBuf, u64)>>,
+}
+
+/// KB ocupados pelos itens marcados, sem contar duas vezes o que está dentro de outro marcado,
+/// e se ainda falta medir algum.
+fn marked_kb(items: &[(Residue, bool)], sizes: &HashMap<PathBuf, u64>) -> (u64, bool) {
+    let marked: Vec<&PathBuf> = items
+        .iter()
+        .filter(|i| i.1)
+        .filter_map(|i| match &i.0.target {
+            Target::Path(path) => Some(path),
+            _ => None,
+        })
+        .collect();
+    let outer = |path: &&&PathBuf| !marked.iter().any(|o| o != *path && protect::is_within(path, o));
+    marked.iter().filter(outer).fold((0, false), |(total, missing), path| match sizes.get(*path) {
+        Some(kb) => (total + kb, missing),
+        None => (total, true),
+    })
 }
 
 /// "Marcar todos" deixa "Preservar" como está: esses só são marcados um a um.
@@ -288,6 +309,22 @@ impl Gui {
     }
 
     fn poll_background(&mut self, ctx: &egui::Context) {
+        if let Some(leftovers) = &mut self.leftovers
+            && let Some(rx) = &leftovers.measuring
+        {
+            loop {
+                match rx.try_recv() {
+                    Ok((path, kb)) => {
+                        leftovers.sizes.insert(path, kb);
+                    }
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        leftovers.measuring = None;
+                        break;
+                    }
+                }
+            }
+        }
         if let Some(rx) = &self.media {
             loop {
                 match rx.try_recv() {
@@ -435,9 +472,28 @@ impl Gui {
         self.apps.iter().find(|a| Some(&a.id) == self.selected.as_ref()).cloned()
     }
 
-    fn show_leftovers(&mut self, app: App, items: Vec<Residue>, preview: bool) {
+    fn show_leftovers(&mut self, ctx: &egui::Context, app: App, items: Vec<Residue>, preview: bool) {
+        let paths: Vec<PathBuf> = items
+            .iter()
+            .filter_map(|r| match &r.target {
+                Target::Path(path) => Some(path.clone()),
+                _ => None,
+            })
+            .collect();
+        // Uma nova varredura descarta o receptor, e a medição anterior para no próximo envio.
+        let (tx, rx) = channel();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            for path in paths {
+                let kb = media::path_size_kb(&path);
+                if tx.send((path, kb)).is_err() {
+                    break;
+                }
+                ctx.request_repaint();
+            }
+        });
         let items = items.into_iter().map(|r| (r.clone(), r.preselected())).collect();
-        self.leftovers = Some(Leftovers { app, items, preview });
+        self.leftovers = Some(Leftovers { app, items, preview, sizes: HashMap::new(), measuring: Some(rx) });
         self.tab = Tab::Leftovers;
     }
 
@@ -503,7 +559,7 @@ impl Gui {
                 }
                 gui.blockers = blocked;
                 if let Some(items) = items {
-                    gui.show_leftovers(app, items, false);
+                    gui.show_leftovers(ctx, app, items, false);
                     if run_uninstaller {
                         gui.reload(ctx);
                     }
@@ -523,12 +579,12 @@ impl Gui {
             if let Some(root) = &root {
                 monitor::merge(root, &app, &others, &mut items);
             }
-            Box::new(move |gui, _| gui.show_leftovers(app, items, true))
+            Box::new(move |gui, ctx| gui.show_leftovers(ctx, app, items, true))
         });
     }
 
     fn remove_selected(&mut self, ctx: &egui::Context) {
-        let (Some(Leftovers { app, items, preview: false }), Ok(root)) = (&self.leftovers, &self.root) else { return };
+        let (Some(Leftovers { app, items, preview: false, .. }), Ok(root)) = (&self.leftovers, &self.root) else { return };
         let targets: Vec<_> = items.iter().filter(|i| i.1).map(|i| i.0.target.clone()).collect();
         let (app, others, mode, root) = (app.clone(), self.others(app), self.backup, root.clone());
         self.work(ctx, "Removendo…", move || {
@@ -819,7 +875,6 @@ impl Gui {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use limpatotal::remove::Target;
     use limpatotal::scan::Confidence;
 
     fn key(key: egui::Key, repeat: bool) -> egui::Event {
@@ -851,6 +906,28 @@ mod tests {
         let mut items = [item(false), item(true)];
         mark_all(&mut items);
         assert!(items[0].1 && !items[1].1);
+    }
+
+    #[test]
+    fn marked_size_skips_nested_and_unmarked_items() {
+        let item = |path: &str, marked| {
+            let residue = Residue {
+                target: Target::Path(path.into()),
+                evidence: String::new(),
+                confidence: Confidence::High,
+                user_data: false,
+                keep: false,
+            };
+            (residue, marked)
+        };
+        let mut items = [item(r"D:\A\App", true), item(r"D:\A\App\cache", true), item(r"D:\A\Outro", false)];
+        let mut sizes = HashMap::from([(PathBuf::from(r"D:\A\App"), 10), (r"D:\A\App\cache".into(), 4)]);
+        assert_eq!(marked_kb(&items, &sizes), (10, false));
+        items[0].1 = false;
+        items[2].1 = true;
+        assert_eq!(marked_kb(&items, &sizes), (4, true));
+        sizes.insert(r"D:\A\Outro".into(), 1);
+        assert_eq!(marked_kb(&items, &sizes), (5, false));
     }
 
     #[test]

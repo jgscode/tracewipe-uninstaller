@@ -68,6 +68,14 @@ pub fn dir_size_kb(dir: &Path) -> u64 {
     bytes(dir) / 1024
 }
 
+/// Tamanho de um arquivo ou pasta; o que ocupa algum byte conta ao menos 1 KB.
+pub fn path_size_kb(path: &Path) -> u64 {
+    match path.symlink_metadata() {
+        Ok(m) if m.is_file() => m.len().div_ceil(1024),
+        _ => dir_size_kb(path),
+    }
+}
+
 pub struct Icon {
     pub width: usize,
     pub height: usize,

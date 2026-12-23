@@ -198,7 +198,9 @@ Um erro aqui apaga dados de verdade.
 
 ## Nunca verificado de ponta a ponta
 
-Instalar, abrir e desinstalar pelo instalador (só a compilação foi testada).
+Instalador: testado só em modo silencioso numa pasta temporária (instala, cria atalho e entrada,
+desinstala e mantém `dados`). O assistente com janelas, o "abrir ao concluir" e a pergunta sobre
+excluir backups não foram testados.
 Desinstalação real (clássica, MSI, Store) e remoção real pela janela; ponto de restauração;
 reiniciar e retomar; restaurar serviço ou tarefa; monitorar um `.msi` real; seletor de arquivo;
 UAC a partir do Explorer; ativar/desativar recurso do Windows; teclas Enter/Esc físicas no

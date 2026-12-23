@@ -1,7 +1,7 @@
 //! Filtros da lista de programas, todos num só menu. Um filtro novo é um campo em `Filters`, sua
 //! regra em `matches`, sua etiqueta em `chips` e uma seção em `menu`.
 use eframe::egui::{self, RichText};
-use limpatotal::inventory::{App, br_date, date_of};
+use limpatotal::inventory::{br_date, date_of};
 use std::time::{Duration, SystemTime};
 
 /// "17/03/2026"
@@ -44,17 +44,13 @@ impl Filters {
         usize::from(self.last_use != LastUse::Any)
     }
 
-    /// `used` é o último uso registrado. Quem não tem registro nunca conta como "há mais de",
-    /// e uma instalação recente não é abandono.
-    pub fn matches(&self, app: &App, used: Option<SystemTime>, now: SystemTime) -> bool {
+    /// `used` é o último uso registrado. Quem não tem registro nunca conta como "há mais de".
+    /// A data de instalação não entra: ela muda a cada atualização.
+    pub fn matches(&self, used: Option<SystemTime>, now: SystemTime) -> bool {
         match self.last_use {
             LastUse::Any => true,
             LastUse::Unknown => used.is_none(),
-            LastUse::OlderThan(days) => {
-                let cutoff = now - Duration::from_secs(days * 86_400);
-                used.is_some_and(|used| used < cutoff)
-                    && date_of(cutoff).is_some_and(|cutoff| app.install_date < cutoff)
-            }
+            LastUse::OlderThan(days) => used.is_some_and(|used| used < now - Duration::from_secs(days * 86_400)),
         }
     }
 
@@ -74,7 +70,7 @@ impl Filters {
                 ui.radio_value(&mut self.last_use, option, option.label());
             }
             let mut note = "Estimativa pelos registros do Windows. Serviços, drivers, componentes e ferramentas de \
-                            linha de comando podem não aparecer."
+                            linha de comando podem não aparecer; o que inicia com o Windows parece sempre recente."
                 .to_string();
             if let Some(since) = since {
                 note.push_str(&format!(" Há registros desde {}.", day(since)));
@@ -103,19 +99,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn unused_needs_a_record_and_an_old_install() {
+    fn unused_needs_an_old_record() {
         let now = SystemTime::UNIX_EPOCH + Duration::from_secs(20_000 * 86_400);
-        let ago = |days: u64| now - Duration::from_secs(days * 86_400);
-        let old = App { install_date: date_of(ago(400)).unwrap(), ..App::default() };
-        let new = App { install_date: date_of(ago(5)).unwrap(), ..App::default() };
+        let ago = |days: u64| Some(now - Duration::from_secs(days * 86_400));
         let filters = Filters { last_use: LastUse::OlderThan(90) };
 
-        assert!(filters.matches(&old, Some(ago(91)), now));
-        assert!(!filters.matches(&old, Some(ago(90)), now));
-        assert!(!filters.matches(&new, Some(ago(91)), now));
-        assert!(!filters.matches(&old, None, now));
+        assert!(filters.matches(ago(91), now));
+        assert!(!filters.matches(ago(90), now));
+        assert!(!filters.matches(None, now));
         let unknown = Filters { last_use: LastUse::Unknown };
-        assert!(unknown.matches(&old, None, now) && !unknown.matches(&old, Some(ago(400)), now));
+        assert!(unknown.matches(None, now) && !unknown.matches(ago(400), now));
         assert_eq!((Filters::default().active(), filters.active()), (0, 1));
     }
 }

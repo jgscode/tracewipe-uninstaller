@@ -281,7 +281,7 @@ impl Gui {
             .apps
             .iter()
             .filter(|a| (a.source == Source::Store) == store && a.matches(self.field, &self.filter))
-            .filter(|a| self.filters.matches(a, self.last_used(a), now))
+            .filter(|a| self.filters.matches(self.last_used(a), now))
             .collect();
         if shown.is_empty() {
             if self.apps.is_empty() && self.busy.is_some() {

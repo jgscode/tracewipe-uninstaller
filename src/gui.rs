@@ -137,14 +137,7 @@ fn load_media(apps: Vec<App>, send: impl Fn(Media) -> bool) {
         }
     }
     let records = usage::Records::collect();
-    let last = apps
-        .iter()
-        .filter_map(|app| {
-            let others: Vec<App> = apps.iter().filter(|a| a.id != app.id).cloned().collect();
-            Some((app.id.clone(), records.last_use(app, &others)?))
-        })
-        .collect();
-    if !send(Media::Usage(Usage { last, since: records.since() })) {
+    if !send(Media::Usage(Usage { last: records.last_uses(&apps), since: records.since() })) {
         return;
     }
     for app in apps.into_iter().filter(|a| a.size_kb.is_none()) {

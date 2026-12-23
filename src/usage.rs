@@ -5,7 +5,7 @@
 use crate::inventory::{App, Source};
 use crate::protect::{check_path, is_within, norm};
 use crate::scan;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use sysinfo::{ProcessesToUpdate, System};
@@ -129,11 +129,13 @@ fn running(runs: &mut Vec<(Ran, SystemTime)>) {
 /// Nome que identifica o programa no Prefetch: nada de atualizador, desinstalador ou nome do Windows.
 fn telling_name(exe: &Path) -> Option<String> {
     const NOISE: [&str; 7] = ["unins", "setup", "update", "install", "crash", "helper", "repair"];
+    // Vêm dentro de muitos programas e rodam por conta própria.
+    const SHARED: [&str; 6] = ["python.exe", "pythonw.exe", "node.exe", "java.exe", "javaw.exe", "ffmpeg.exe"];
     let name = exe.file_name()?.to_string_lossy().to_uppercase();
     let lower = name.to_lowercase();
     let windows = std::env::var_os("SystemRoot").map(PathBuf::from)?;
     let system = windows.join("System32").join(&name).exists() || windows.join(&name).exists();
-    (lower.ends_with(".exe") && !system && !NOISE.iter().any(|n| lower.contains(n)))
+    (lower.ends_with(".exe") && !system && !SHARED.contains(&lower.as_str()) && !NOISE.iter().any(|n| lower.contains(n)))
         .then(|| name.chars().take(PREFETCH_NAME).collect())
 }
 
@@ -163,43 +165,81 @@ impl Records {
         self.runs.iter().map(|r| r.1).min()
     }
 
-    /// Execução mais recente atribuída ao programa; `None` quando não há registro.
-    pub fn last_use(&self, app: &App, others: &[App]) -> Option<SystemTime> {
+    /// Execução mais recente atribuída a cada programa, por `id`; sem registro, não aparece.
+    pub fn last_uses(&self, apps: &[App]) -> HashMap<String, SystemTime> {
+        let folders: Vec<_> = apps
+            .iter()
+            .enumerate()
+            .map(|(index, app)| {
+                let others: Vec<App> =
+                    apps.iter().enumerate().filter(|(i, _)| *i != index).map(|(_, a)| a.clone()).collect();
+                folder(app, &others)
+            })
+            .collect();
+        let names: Vec<HashSet<String>> = folders
+            .iter()
+            .map(|dir| {
+                let mut names = HashSet::new();
+                if let Some(dir) = dir {
+                    exe_names(dir, 3, &mut names);
+                }
+                names
+            })
+            .collect();
+        // O Prefetch não diz o caminho: um nome que dois programas têm não identifica nenhum.
+        let mut owners: HashMap<&String, usize> = HashMap::new();
+        names.iter().flatten().for_each(|name| *owners.entry(name).or_default() += 1);
+        apps.iter()
+            .zip(&folders)
+            .zip(&names)
+            .filter_map(|((app, dir), names)| {
+                let own = |name: &String| names.contains(name) && owners[name] == 1;
+                Some((app.id.clone(), self.last_use(app, apps, dir.as_deref(), own)?))
+            })
+            .collect()
+    }
+
+    fn last_use(
+        &self,
+        app: &App,
+        apps: &[App],
+        dir: Option<&Path>,
+        own_name: impl Fn(&String) -> bool,
+    ) -> Option<SystemTime> {
         let family = app.family.to_lowercase();
-        // Aqui nada é apagado: a pasta declarada vale mesmo com outro programa dentro dela, só
-        // não pode ser uma pasta genérica.
-        let declared = app.location.clone().filter(|d| app.source == Source::Store || check_path(d, &[]).is_ok());
-        let dir = declared.or_else(|| scan::location(app, others).map(|(dir, _)| dir));
         // Sem pasta certa, um atalho ou executável com o nome exato do programa também vale.
         let title = if app.source == Source::Store { String::new() } else { scan::simplify(&app.name) };
         let named = |p: &Path| {
             !title.is_empty() && p.file_stem().is_some_and(|s| scan::simplify(&s.to_string_lossy()) == title)
         };
-        let mut names = HashSet::new();
         // Pastas de outros programas dentro desta não contam para ela.
-        let mut nested = Vec::new();
-        if let Some(dir) = &dir {
-            exe_names(dir, 3, &mut names);
-            nested.extend(others.iter().filter_map(|a| a.location.as_ref()).filter(|o| {
-                norm(o) != norm(dir) && is_within(o, dir)
-            }));
-        }
-        let inside = |p: &Path| {
-            dir.as_ref().is_some_and(|d| is_within(p, d)) && !nested.iter().any(|o| is_within(p, o))
-        };
+        let nested: Vec<&PathBuf> = dir
+            .map(|dir| {
+                let others = apps.iter().filter(|a| a.id != app.id).filter_map(|a| a.location.as_ref());
+                others.filter(|o| norm(o) != norm(dir) && is_within(o, dir)).collect()
+            })
+            .unwrap_or_default();
+        let inside = |p: &Path| dir.is_some_and(|d| is_within(p, d)) && !nested.iter().any(|o| is_within(p, o));
         self.runs
             .iter()
             .filter(|(ran, _)| match ran {
                 Ran::Exe(path) => inside(path),
                 Ran::Shortcut(lnk) => {
-                    named(lnk) || dir.as_ref().is_some_and(|d| nested.is_empty() && scan::shortcut_mentions(lnk, d))
+                    named(lnk) || dir.is_some_and(|d| nested.is_empty() && scan::shortcut_mentions(lnk, d))
                 }
                 Ran::Store(used) => !family.is_empty() && *used == family,
-                Ran::Name(name) => names.contains(name) || named(Path::new(name)),
+                Ran::Name(name) => own_name(name) || named(Path::new(name)),
             })
             .map(|r| r.1)
             .max()
     }
+}
+
+/// Pasta cujos executáveis contam para o programa. Aqui nada é apagado: a declarada vale mesmo com
+/// outro programa dentro dela, só não pode ser uma pasta genérica.
+fn folder(app: &App, others: &[App]) -> Option<PathBuf> {
+    let declared = app.location.clone().filter(|d| app.source == Source::Store || check_path(d, &[]).is_ok());
+    declared.or_else(|| scan::location(app, others).map(|(dir, _)| dir))
 }
 
 #[cfg(test)]
@@ -226,9 +266,9 @@ mod tests {
         let records = Records {
             runs: vec![(Ran::Store("abc".into()), at(10)), (Ran::Store("abc".into()), at(30)), (Ran::Store("x".into()), at(50))],
         };
-        let app = App { source: Source::Store, family: "ABC".into(), ..App::default() };
-        assert_eq!(records.last_use(&app, &[]), Some(at(30)));
-        assert_eq!(records.last_use(&App::default(), &[]), None);
+        let app = App { id: "a".into(), source: Source::Store, family: "ABC".into(), ..App::default() };
+        let other = App { id: "b".into(), ..App::default() };
+        assert_eq!(records.last_uses(&[app, other]), HashMap::from([("a".into(), at(30))]));
         assert_eq!(records.since(), Some(at(10)));
         // Sem pasta conhecida, vale o nome exato do atalho ou do executável, não um parecido.
         let records = Records {
@@ -238,7 +278,24 @@ mod tests {
                 (Ran::Name("PROGRAMA.EXE".into()), at(9)),
             ],
         };
-        let app = App { name: "Programa Teste 2.1 (x64)".into(), ..App::default() };
-        assert_eq!(records.last_use(&app, &[]), Some(at(7)));
+        let app = App { id: "a".into(), name: "Programa Teste 2.1 (x64)".into(), ..App::default() };
+        assert_eq!(records.last_uses(&[app]), HashMap::from([("a".into(), at(7))]));
+    }
+
+    #[test]
+    fn a_prefetch_name_shared_by_two_programs_dates_neither() {
+        let base = std::env::temp_dir().join(format!("limpatotal-uso-{}", std::process::id()));
+        let app = |id: &str, files: &[&str]| {
+            let dir = base.join(id);
+            std::fs::create_dir_all(&dir).unwrap();
+            files.iter().for_each(|f| std::fs::write(dir.join(f), "").unwrap());
+            App { id: id.into(), name: id.into(), location: Some(dir), ..App::default() }
+        };
+        let apps = [app("um", &["comum.exe", "soum.exe"]), app("dois", &["comum.exe", "python.exe"])];
+        let at = UNIX_EPOCH + Duration::from_secs(86_400);
+        let records = |name: &str| Records { runs: vec![(Ran::Name(name.into()), at)] };
+        let found = ["COMUM.EXE", "PYTHON.EXE", "SOUM.EXE"].map(|n| records(n).last_uses(&apps));
+        std::fs::remove_dir_all(base).unwrap();
+        assert_eq!(found, [HashMap::new(), HashMap::new(), HashMap::from([("um".into(), at)])]);
     }
 }

@@ -72,7 +72,7 @@ Até 2026-12-23. O detalhe de cada item está no `git log`.
 ```
 cargo build                    # depuração: não pede administrador
 cargo build --release          # limpatotal.exe (pede administrador) e limpatotal-mcp.exe
-cargo test                     # em 2026-12-23: 37 na biblioteca + 5 na janela
+cargo test                     # em 2026-12-23: 38 na biblioteca + 5 na janela
 cargo clippy --all-targets     # precisa ficar sem avisos
 ```
 
@@ -159,9 +159,9 @@ Um erro aqui apaga dados de verdade.
 
 ## Interface
 
-- **"Sem registro de uso" nunca é "não usado".** Os prazos só incluem quem tem data conhecida e
-  instalação também antiga; serviços, drivers, componentes e ferramentas de linha de comando podem não
-  deixar registro.
+- **"Sem registro de uso" nunca é "não usado".** Os prazos só incluem quem tem data conhecida;
+  serviços, drivers, componentes e ferramentas de linha de comando podem não deixar registro. A data de
+  instalação não entra na regra (muda a cada atualização).
 - Espaçamento em `theme.rs`: `EDGE` 16, `BLOCK` 12, `ITEM` 8. Painéis usam `theme::page`.
 - Botão preenchido: `theme::primary` / `theme::danger`. No egui 0.38 o **foco usa o estilo
   `active`**; o contorno de foco fica ali.
@@ -199,7 +199,8 @@ Não diga que funcionam sem testar.
 ## Pendências conhecidas
 
 - "Último uso" é estimativa: vem do perfil da conta que elevou, o Prefetch casa só pelo nome do
-  executável e o Windows renova a data de instalação em atualizações (o programa conta como recente).
+  executável (nome repetido entre programas é descartado) e o que inicia com o Windows ou roda em
+  segundo plano parece sempre recente.
 - A varredura não cobre regras de firewall, valor padrão de extensões (`.ext`), `TypeLib`,
   `Interface`, `AppID`, `RegisteredApplications` nem caminhos de registro escritos com `%VAR%`.
 - A varredura leva cerca de 0,65 s por programa em release (medido em 109 programas).

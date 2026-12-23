@@ -98,6 +98,18 @@ enum Pending {
     Reboot(String),
     Purge(String),
     Feature { name: String, enable: bool },
+    /// Fechar um programa ou desativar um item de inicialização.
+    Resolve(Action),
+    DiscardMonitor,
+}
+
+/// Enter confirma e Esc recusa. Tecla repetida não conta, e Enter sobre o botão "Não" recusa.
+fn answer(events: &[egui::Event], no_focused: bool) -> Option<bool> {
+    events.iter().find_map(|event| match event {
+        egui::Event::Key { key: egui::Key::Escape, pressed: true, .. } => Some(false),
+        egui::Event::Key { key: egui::Key::Enter, pressed: true, repeat: false, .. } => Some(!no_focused),
+        _ => None,
+    })
 }
 
 pub struct Gui {
@@ -122,6 +134,7 @@ pub struct Gui {
     /// Instalador em execução (ou seletor de arquivo aberto).
     monitor_job: Option<Receiver<MonitorResult>>,
     confirm: Option<(String, Pending)>,
+    no_focused: bool,
     log: Vec<String>,
     busy: Option<(String, Receiver<Update>)>,
     resume: Option<String>,
@@ -148,6 +161,7 @@ impl Gui {
             monitor_name: String::new(),
             monitor_job: None,
             confirm: None,
+            no_focused: false,
             log: Vec::new(),
             busy: None,
             resume: resume.then(sys::take_pending).flatten(),
@@ -402,6 +416,15 @@ impl Gui {
             Pending::Forced(app) => self.scan_app(ctx, app, false),
             Pending::Remove => self.remove_selected(ctx),
             Pending::Kill(action) => self.resolve(ctx, action, true),
+            Pending::Resolve(action) => self.resolve(ctx, action, false),
+            Pending::DiscardMonitor => {
+                if let Ok(root) = &self.root {
+                    match monitor::cancel(root) {
+                        Ok(()) => self.monitor_job = None,
+                        Err(e) => self.log.push(e),
+                    }
+                }
+            }
             Pending::Reboot(id) => {
                 if let Err(e) = sys::reboot_and_resume(&id) {
                     self.log.push(e);
@@ -623,7 +646,8 @@ impl Gui {
                     ui.horizontal(|ui| match &blocker.action {
                         Action::Process { .. } => {
                             if ui.button("Fechar").clicked() {
-                                self.resolve(&ctx, blocker.action.clone(), false);
+                                let text = format!("Pedir ao programa que feche? {}", blocker.description);
+                                self.confirm = Some((text, Pending::Resolve(blocker.action.clone())));
                             }
                             if ui.button("Encerrar à força").clicked() {
                                 let text = "Encerrar o processo sem salvar? Trabalho não salvo será perdido.";
@@ -632,7 +656,8 @@ impl Gui {
                         }
                         Action::Startup(_) => {
                             if ui.button("Desativar (pode ser desfeito em Backups)").clicked() {
-                                self.resolve(&ctx, blocker.action.clone(), false);
+                                let text = format!("Desativar? {}", blocker.description);
+                                self.confirm = Some((text, Pending::Resolve(blocker.action.clone())));
                             }
                         }
                         Action::None => {}
@@ -894,10 +919,8 @@ impl Gui {
                 });
             }
             if ui.button("Descartar").clicked() {
-                match monitor::cancel(&root) {
-                    Ok(()) => self.monitor_job = None,
-                    Err(e) => self.log.push(e),
-                }
+                let text = "Descartar o monitoramento em andamento? O que foi registrado será perdido.";
+                self.confirm = Some((text.into(), Pending::DiscardMonitor));
             }
         });
     }
@@ -906,6 +929,14 @@ impl Gui {
 impl eframe::App for Gui {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        let mut reply = None;
+        if self.confirm.is_some() {
+            ctx.input_mut(|i| {
+                reply = answer(&i.events, self.no_focused);
+                i.consume_key(egui::Modifiers::NONE, egui::Key::Enter);
+                i.consume_key(egui::Modifiers::NONE, egui::Key::Escape);
+            });
+        }
         if let Some((_, rx)) = &self.busy
             && let Ok(update) = rx.try_recv()
         {
@@ -979,15 +1010,43 @@ impl eframe::App for Gui {
                 ui.set_max_width(420.0);
                 ui.label(&text);
                 ui.add_space(8.0);
-                ui.horizontal(|ui| (ui.button("Cancelar").clicked(), ui.button("Confirmar").clicked())).inner
+                ui.horizontal(|ui| {
+                    let yes = ui.button("Sim (Enter)");
+                    let no = ui.button("Não (Esc)");
+                    (yes.clicked(), no.clicked(), no.has_focus())
+                })
+                .inner
             });
-            let (cancel, ok) = modal.inner;
-            if ok {
+            let (yes, no, no_focused) = modal.inner;
+            self.no_focused = no_focused;
+            if yes || reply == Some(true) {
                 self.confirm = None;
                 self.execute(&ctx, pending);
-            } else if cancel || modal.should_close() {
+            } else if no || reply == Some(false) || modal.should_close() {
                 self.confirm = None;
             }
+            if self.confirm.is_none() {
+                self.no_focused = false;
+            }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key(key: egui::Key, repeat: bool) -> egui::Event {
+        egui::Event::Key { key, physical_key: None, pressed: true, repeat, modifiers: egui::Modifiers::NONE }
+    }
+
+    #[test]
+    fn enter_confirms_and_escape_refuses() {
+        assert_eq!(answer(&[key(egui::Key::Enter, false)], false), Some(true));
+        assert_eq!(answer(&[key(egui::Key::Escape, false)], false), Some(false));
+        assert_eq!(answer(&[key(egui::Key::Enter, false)], true), Some(false));
+        // Enter segurado desde o botão que abriu a pergunta não confirma.
+        assert_eq!(answer(&[key(egui::Key::Enter, true)], false), None);
+        assert_eq!(answer(&[], false), None);
     }
 }

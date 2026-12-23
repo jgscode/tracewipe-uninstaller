@@ -8,8 +8,20 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+/// Pergunta à pessoa numa janela do Windows. "Não" vem selecionado, porque a janela aparece
+/// sem aviso; Esc também recusa. Sem área de trabalho, a resposta é não.
+fn ask_user(question: &str) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    let text = sys::wide(question);
+    let title = sys::wide("LimpaTotal — um agente de IA pede confirmação");
+    // Três botões porque, só com Sim e Não, o Windows ignora o Esc.
+    let flags = MB_YESNOCANCEL | MB_DEFBUTTON2 | MB_ICONWARNING | MB_TOPMOST | MB_SETFOREGROUND;
+    unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), flags) == IDYES }
+}
+
 pub struct Server {
     pub allow_changes: bool,
+    confirm: fn(&str) -> bool,
     root: PathBuf,
     /// plano -> (app, itens da varredura). Só isso pode ser removido.
     plans: HashMap<String, (App, Vec<Residue>)>,
@@ -76,7 +88,7 @@ fn str_arg<'a>(args: &'a Value, name: &str) -> Result<&'a str, String> {
 
 impl Server {
     pub fn new(allow_changes: bool, root: PathBuf) -> Self {
-        Self { allow_changes, root, plans: HashMap::new(), next: 0 }
+        Self { allow_changes, confirm: ask_user, root, plans: HashMap::new(), next: 0 }
     }
 
     fn plan(&mut self, app: App, others: &[App], mut items: Vec<Residue>) -> Value {
@@ -86,6 +98,10 @@ impl Server {
         let listed = describe(&items);
         self.plans.insert(plan.clone(), (app, items));
         json!({ "plan_id": plan, "items": listed })
+    }
+
+    fn approve(&self, question: String) -> Result<(), String> {
+        if (self.confirm)(&question) { Ok(()) } else { Err("o usuário recusou a ação; não tente de novo sem pedir".into()) }
     }
 
     fn call(&mut self, name: &str, args: &Value) -> Result<Value, String> {
@@ -123,6 +139,8 @@ impl Server {
                     .filter(|b| Some(b.description.as_str()) == args["description"].as_str())
                     .ok_or("a lista mudou; chame find_blockers de novo")?;
                 let force = args["force"].as_bool().unwrap_or(false);
+                let how = if force { "Encerrar à força (sem salvar)" } else { "Aplicar a solução" };
+                self.approve(format!("{how}?\n\n{}", blocker.description))?;
                 Ok(json!({ "result": blockers::resolve(&blocker.action, force, &self.root)? }))
             }
             "scan_leftovers" => {
@@ -143,6 +161,7 @@ impl Server {
                 if app.source == Source::Store && !args["accept_data_loss"].as_bool().unwrap_or(false) {
                     return Err("remover este app apaga os dados locais dele; confirme com o usuário e envie accept_data_loss=true".into());
                 }
+                self.approve(format!("Desinstalar \"{}\"?\n\nIsso não pode ser desfeito.", app.name))?;
                 let (outcome, items) = uninstall::uninstall_and_scan(&app, &others);
                 let mut reply = json!({ "outcome": format!("{outcome:?}"), "advice": outcome.advice() });
                 if let Some(items) = items {
@@ -159,6 +178,16 @@ impl Server {
                     .map(|v| v.as_u64().and_then(|i| items.get(i as usize)).map(|r| r.target.clone()))
                     .collect::<Option<Vec<_>>>()
                     .ok_or("item_id fora do plano")?;
+                let mut list: Vec<String> = targets.iter().take(15).map(ToString::to_string).collect();
+                if targets.len() > list.len() {
+                    list.push(format!("… e mais {}", targets.len() - list.len()));
+                }
+                self.approve(format!(
+                    "Remover {} itens de \"{}\" (vão para a quarentena)?\n\n{}",
+                    targets.len(),
+                    app.name,
+                    list.join("\n")
+                ))?;
                 let (apps, _) = inventory::all_apps();
                 let others: Vec<App> = apps.into_iter().filter(|a| a.id != app.id).collect();
                 let log = remove::remove(&targets, &others, Backup::Quarantine, &self.root, &app.name)?;
@@ -225,6 +254,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn refusal_stops_removal() {
+        let mut server = Server::new(true, std::env::temp_dir());
+        server.confirm = |_| false;
+        let target = crate::remove::Target::Path(r"C:\nao\existe".into());
+        let item = Residue { target, evidence: String::new(), confidence: scan::Confidence::High, user_data: false };
+        server.plans.insert("p".into(), (App::default(), vec![item]));
+        let line = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"remove_leftovers","arguments":{"plan_id":"p","item_ids":[0]}}}"#;
+        let reply = server.handle(line).unwrap();
+        assert_eq!(reply["result"]["isError"], true);
+        assert!(reply["result"]["content"][0]["text"].as_str().unwrap().contains("recusou"));
+    }
+
+    #[test]
     fn read_only_by_default_and_plan_required() {
         let mut server = Server::new(false, std::env::temp_dir());
         let init = server.handle(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#).unwrap();
@@ -236,6 +278,7 @@ mod tests {
             assert_eq!(reply["result"]["isError"], true, "{name}");
         }
         server.allow_changes = true;
+        server.confirm = |_| false;
         let line = r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"remove_leftovers","arguments":{"plan_id":"x","item_ids":[0]}}}"#;
         assert_eq!(server.handle(line).unwrap()["result"]["isError"], true);
     }

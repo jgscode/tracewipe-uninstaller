@@ -34,7 +34,8 @@ terminal de administrador.
 
 Ferramentas: `list_apps`, `find_blockers`, `scan_leftovers`, `uninstall_app`, `remove_leftovers`,
 `resolve_blocker`, `list_backups`, `restore_backup`, `monitor_start`, `monitor_finish`.
-A remoção só aceita itens de um plano de varredura e sempre usa quarentena. Reiniciar o
+Desinstalar, remover resíduos e resolver bloqueios abrem uma janela do Windows que só a pessoa
+aprova; "Não" vem selecionado. A remoção só aceita itens de um plano de varredura e sempre usa quarentena. Reiniciar o
 computador e esvaziar backups só existem na janela.
 
 ## Limites

@@ -524,12 +524,19 @@ impl Gui {
                 ui.radio_value(&mut self.backup, Backup::Quarantine, "Quarentena do LimpaTotal");
                 ui.radio_value(&mut self.backup, Backup::RestorePoint, "Ponto de restauração do Windows");
                 ui.radio_value(&mut self.backup, Backup::Both, "Os dois");
+                ui.radio_value(&mut self.backup, Backup::None, "Nenhum (apagar de vez)");
             });
-            if self.backup == Backup::RestorePoint {
-                ui.colored_label(
-                    p.warn,
-                    "O ponto de restauração não recupera documentos nem dados em AppData: os arquivos serão apagados de vez.",
-                );
+            match self.backup {
+                Backup::RestorePoint => {
+                    ui.colored_label(
+                        p.warn,
+                        "O ponto de restauração não recupera documentos nem dados em AppData: os arquivos serão apagados de vez.",
+                    );
+                }
+                Backup::None => {
+                    ui.colored_label(p.bad, "Sem backup: nada do que for removido poderá ser recuperado.");
+                }
+                Backup::Quarantine | Backup::Both => {}
             }
             ui.horizontal(|ui| {
                 if ui.button("Marcar recomendados").clicked() {
@@ -553,8 +560,12 @@ impl Gui {
                         if personal > 0 {
                             text.push_str(&format!(" {personal} deles podem conter dados pessoais."));
                         }
-                        if self.backup == Backup::RestorePoint {
-                            text.push_str(" Os arquivos NÃO poderão ser recuperados pela quarentena.");
+                        match self.backup {
+                            Backup::RestorePoint => {
+                                text.push_str(" Os arquivos NÃO poderão ser recuperados pela quarentena.")
+                            }
+                            Backup::None => text.push_str(" Sem backup: a remoção é definitiva e não pode ser desfeita."),
+                            Backup::Quarantine | Backup::Both => {}
                         }
                         self.confirm = Some((text, Pending::Remove));
                     }

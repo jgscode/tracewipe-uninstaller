@@ -39,11 +39,17 @@ pub enum Backup {
     Quarantine,
     RestorePoint,
     Both,
+    /// Sem cópia: o que for removido não volta.
+    None,
 }
 
 impl Backup {
     pub fn quarantines(self) -> bool {
-        self != Backup::RestorePoint
+        matches!(self, Backup::Quarantine | Backup::Both)
+    }
+
+    fn restore_point(self) -> bool {
+        matches!(self, Backup::RestorePoint | Backup::Both)
     }
 }
 
@@ -346,7 +352,7 @@ pub fn remove(
     root: &Path,
     label: &str,
 ) -> Result<Vec<String>, String> {
-    if mode != Backup::Quarantine {
+    if mode.restore_point() {
         sys::create_restore_point(&format!("LimpaTotal {label}"))?;
     }
     let mut session = mode.quarantines().then(|| Session::new(root, label)).transpose()?;
@@ -565,6 +571,19 @@ mod tests {
         purge(&base, &backups[0].0).unwrap();
         assert!(purge(&base, r"..\..").is_err());
         fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn without_backup_deletes_and_keeps_nothing() {
+        assert!(!Backup::None.quarantines() && !Backup::None.restore_point());
+        let base = std::env::temp_dir().join(format!("limpatotal-sem-backup-{}", std::process::id()));
+        let (folder, data) = (base.join("App"), base.join("dados"));
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("a.txt"), "x").unwrap();
+        let log = remove(&[Target::Path(folder.clone())], &[], Backup::None, &data, "teste").unwrap();
+        let (gone, kept) = (!folder.exists(), data.exists());
+        fs::remove_dir_all(base).unwrap();
+        assert!(gone && !kept, "{log:?}");
     }
 
     #[test]

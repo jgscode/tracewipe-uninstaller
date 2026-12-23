@@ -9,6 +9,7 @@ pub mod protect;
 pub mod refs;
 pub mod remove;
 pub mod scan;
+pub mod settings;
 pub mod shell;
 pub mod sys;
 pub mod uninstall;

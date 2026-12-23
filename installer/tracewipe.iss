@@ -6,6 +6,8 @@
 [Setup]
 ; O mesmo de `inventory::APP_ID`: o app usa para não desinstalar a si mesmo.
 AppId={{8F1C6B2E-4A57-4E0B-9C3D-7A2B5E91D4C6}
+; Com o app na bandeja, pede para fechá-lo antes de atualizar ou desinstalar.
+AppMutex=TraceWipeInstance
 AppName=TraceWipe
 AppVersion={#Versao}
 AppVerName=TraceWipe {#Versao}
@@ -51,6 +53,7 @@ Name: "{autodesktop}\TraceWipe"; Filename: "{app}\tracewipe.exe"; Tasks: desktop
 Filename: "{app}\tracewipe.exe"; Description: "{cm:LaunchProgram,TraceWipe}"; Flags: postinstall nowait skipifsilent shellexec
 
 [UninstallRun]
+Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /F /TN TraceWipeIniciar"; Flags: runhidden; RunOnceId: "Iniciar"
 Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /F /TN TraceWipeRetomar"; Flags: runhidden; RunOnceId: "Retomar"
 
 [Code]

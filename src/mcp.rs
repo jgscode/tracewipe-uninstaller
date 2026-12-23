@@ -1,6 +1,7 @@
 //! Servidor MCP (stdio, JSON-RPC por linha) para agentes de IA, sobre o mesmo núcleo da janela.
 //! Somente leitura por padrão; remoções sempre passam por varredura prévia e quarentena.
 use crate::inventory::{self, App, Source};
+use crate::settings::Settings;
 use crate::remove::{self, Backup};
 use crate::scan::{self, Residue};
 use crate::{blockers, monitor, sys, uninstall};
@@ -91,6 +92,11 @@ impl Server {
         Self { allow_changes, confirm: ask_user, root, plans: HashMap::new(), next: 0 }
     }
 
+    /// Locais de quarentena segundo as configurações atuais.
+    fn settings(&self) -> Settings {
+        Settings::load(&self.root).0
+    }
+
     fn plan(&mut self, app: App, others: &[App], mut items: Vec<Residue>) -> Value {
         monitor::merge(&self.root, &app, others, &mut items);
         self.next += 1;
@@ -142,7 +148,7 @@ impl Server {
                 let force = args["force"].as_bool().unwrap_or(false);
                 let how = if force { "Encerrar à força (sem salvar)" } else { "Aplicar a solução" };
                 self.approve(format!("{how}?\n\n{}", blocker.description))?;
-                Ok(json!({ "result": blockers::resolve(&blocker.action, force, &self.root)? }))
+                Ok(json!({ "result": blockers::resolve(&blocker.action, force, &self.settings().quarantine_root(&self.root)?)? }))
             }
             "scan_leftovers" => {
                 let (app, others) = split(str_arg(args, "app_id")?)?;
@@ -201,17 +207,25 @@ impl Server {
                 ))?;
                 let (apps, _) = inventory::all_apps();
                 let others: Vec<App> = apps.into_iter().filter(|a| a.id != app.id).collect();
-                let log = remove::remove(&targets, &others, Backup::Quarantine, &self.root, &app.name)?;
+                let quarantine = self.settings().quarantine_root(&self.root)?;
+                let log = remove::remove(&targets, &others, Backup::Quarantine, &quarantine, &app.name)?;
                 Ok(json!({ "log": log }))
             }
             "list_backups" => {
-                let list: Vec<Value> = remove::list_backups(&self.root)
+                let list: Vec<Value> = remove::list_all(&self.settings().quarantine_roots(&self.root))
                     .into_iter()
-                    .map(|(id, label, items)| json!({ "backup_id": id, "label": label, "items": items }))
+                    .map(|(_, id, label, items)| json!({ "backup_id": id, "label": label, "items": items }))
                     .collect();
                 Ok(json!({ "backups": list }))
             }
-            "restore_backup" => Ok(json!({ "log": remove::restore(&self.root, str_arg(args, "backup_id")?)? })),
+            "restore_backup" => {
+                let wanted = str_arg(args, "backup_id")?;
+                let (root, ..) = remove::list_all(&self.settings().quarantine_roots(&self.root))
+                    .into_iter()
+                    .find(|b| b.1 == wanted)
+                    .ok_or("backup_id desconhecido; use list_backups")?;
+                Ok(json!({ "log": remove::restore(&root, wanted)? }))
+            }
             "monitor_start" => {
                 monitor::start(&self.root)?;
                 Ok(json!({ "result": "monitorando; instale o programa e chame monitor_finish" }))

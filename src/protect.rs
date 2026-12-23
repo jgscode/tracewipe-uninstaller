@@ -3,6 +3,7 @@ use crate::inventory::{App, Hive, RegPath, UNINSTALL};
 use crate::sys::{self, env_path, windir};
 use std::os::windows::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
+use std::sync::RwLock;
 
 const REPARSE_POINT: u32 = 0x400;
 
@@ -57,6 +58,15 @@ fn is_public_shortcut(path: &Path) -> bool {
     shortcut && env_path("PUBLIC").is_some_and(|p| path.parent().is_some_and(|d| norm(d) == norm(&p.join("Desktop"))))
 }
 
+/// Pastas de quarentena escolhidas pela pessoa: nem elas, nem o que há nelas, nem as que as contêm saem.
+static KEPT: RwLock<Vec<PathBuf>> = RwLock::new(Vec::new());
+
+pub fn keep(folders: Vec<PathBuf>) {
+    if let Ok(mut kept) = KEPT.write() {
+        *kept = folders;
+    }
+}
+
 /// Recusa caminhos genéricos, do sistema, através de junctions ou usados por outro programa.
 pub fn check_path(path: &Path, others: &[App]) -> Result<(), String> {
     let deny = |why: &str| Err(format!("{}: {why}", path.display()));
@@ -72,6 +82,9 @@ pub fn check_path(path: &Path, others: &[App]) -> Result<(), String> {
     }
     if is_within(path, &windir()) {
         return deny("dentro da pasta do Windows");
+    }
+    if KEPT.read().is_ok_and(|kept| kept.iter().any(|k| is_within(path, k) || is_within(k, path))) {
+        return deny("guarda a quarentena do TraceWipe");
     }
     for root in protected_roots() {
         if is_within(&root, path) {

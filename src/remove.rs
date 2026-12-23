@@ -34,12 +34,13 @@ impl std::fmt::Display for Target {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub enum Backup {
     Quarantine,
     RestorePoint,
     Both,
     /// Sem cópia: o que for removido não volta.
+    #[default]
     None,
 }
 
@@ -415,6 +416,16 @@ pub fn list_backups(root: &Path) -> Vec<(String, String, usize)> {
         .collect();
     list.sort_by(|a, b| b.0.cmp(&a.0));
     list
+}
+
+/// Sessões de todos os lugares de quarentena: (lugar, id, rótulo, itens), da mais nova para a mais antiga.
+pub fn list_all(roots: &[PathBuf]) -> Vec<(PathBuf, String, String, usize)> {
+    let mut all: Vec<_> = roots
+        .iter()
+        .flat_map(|root| list_backups(root).into_iter().map(|(id, label, n)| (root.clone(), id, label, n)))
+        .collect();
+    all.sort_by(|a, b| b.1.cmp(&a.1));
+    all
 }
 
 fn load(dir: &Path) -> Result<Manifest, String> {

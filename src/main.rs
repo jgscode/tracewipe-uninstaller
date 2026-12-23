@@ -6,6 +6,11 @@ fn main() -> eframe::Result {
     let resume = args.iter().any(|a| a == "--retomar");
     // Vindo do menu de contexto: --monitorar "instalador".
     let installer = args.iter().position(|a| a == "--monitorar").and_then(|i| args.get(i + 1)).map(Into::into);
+    // Uma segunda abertura só traz a primeira para a frente; monitorar e retomar seguem seu caminho.
+    if gui::tray::already_running() && !resume && installer.is_none() {
+        gui::tray::show_running();
+        return Ok(());
+    }
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/tracewipe.png")).unwrap_or_default();
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()

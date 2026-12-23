@@ -1,6 +1,8 @@
 //! Janela do TraceWipe. Tudo que demora roda em outra thread e devolve uma atualização de estado.
 mod filters;
+mod preferences;
 mod theme;
+pub mod tray;
 mod views;
 
 use eframe::egui;
@@ -9,6 +11,7 @@ use tracewipe::features::{self, Feature};
 use tracewipe::inventory::{self, App, Field, Source};
 use tracewipe::remove::{self, Backup, Target};
 use tracewipe::scan::{self, Residue, Risk};
+use tracewipe::settings::{Settings, Theme};
 use tracewipe::{media, monitor, protect, sys, uninstall, usage};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -25,6 +28,7 @@ enum Tab {
     Leftovers,
     Backups,
     Monitor,
+    Settings,
 }
 
 impl Tab {
@@ -117,6 +121,14 @@ fn endangered(items: &[(Residue, bool)]) -> Vec<String> {
         .collect()
 }
 
+fn apply_theme(ctx: &egui::Context, theme: Theme) {
+    ctx.set_theme(match theme {
+        Theme::System => egui::ThemePreference::System,
+        Theme::Light => egui::ThemePreference::Light,
+        Theme::Dark => egui::ThemePreference::Dark,
+    });
+}
+
 /// Ícones primeiro, que são rápidos; depois o tamanho de quem não o declara.
 fn load_media(apps: Vec<App>, send: impl Fn(Media) -> bool) {
     for app in &apps {
@@ -202,7 +214,7 @@ enum Pending {
     Remove,
     Kill(Action),
     Reboot(String),
-    Purge(String),
+    Purge(PathBuf, String),
     Feature { name: String, enable: bool },
     /// Fechar um programa ou desativar um item de inicialização.
     Resolve(Action),
@@ -230,7 +242,7 @@ impl Pending {
             Pending::Remove => "Remover resíduos",
             Pending::Kill(_) => "Encerrar à força",
             Pending::Reboot(_) => "Reiniciar o computador",
-            Pending::Purge(_) => "Excluir backup",
+            Pending::Purge(..) => "Excluir backup",
             Pending::Feature { .. } => "Recurso do Windows",
             Pending::Resolve(_) => "Liberar a desinstalação",
             Pending::DiscardMonitor => "Descartar monitoramento",
@@ -268,7 +280,14 @@ pub struct Gui {
     blockers: Vec<Blocker>,
     leftovers: Option<Leftovers>,
     backup: Backup,
-    backups: Vec<(String, String, usize)>,
+    /// (local, id, rótulo, itens) de todas as quarentenas.
+    backups: Vec<(PathBuf, String, String, usize)>,
+    settings: Settings,
+    autostart: bool,
+    tray: Option<tray_icon::TrayIcon>,
+    requests: Receiver<tray::Request>,
+    start_hidden: bool,
+    quitting: bool,
     monitor_name: String,
     /// Instalador em execução (ou seletor de arquivo aberto).
     monitor_job: Option<Receiver<MonitorResult>>,
@@ -288,8 +307,12 @@ pub struct Gui {
 
 impl Gui {
     pub fn new(ctx: &egui::Context, resume: bool, installer: Option<PathBuf>) -> Self {
+        let root = sys::data_dir();
+        let (settings, warning) = root.as_ref().map(|r| Settings::load(r)).unwrap_or_default();
+        let (tx, requests) = channel();
+        tray::listen(ctx, tx);
         let mut gui = Gui {
-            root: sys::data_dir(),
+            root,
             tab: Tab::Apps,
             category: Tab::Apps,
             apps: Vec::new(),
@@ -305,8 +328,15 @@ impl Gui {
             selected: None,
             blockers: Vec::new(),
             leftovers: None,
-            backup: Backup::None,
+            backup: settings.default_backup,
             backups: Vec::new(),
+            // Aberto pelo menu do Explorer, a janela precisa aparecer.
+            start_hidden: settings.start_minimized && installer.is_none() && !resume,
+            settings,
+            autostart: false,
+            tray: None,
+            requests,
+            quitting: false,
             monitor_name: String::new(),
             monitor_job: None,
             confirm: None,
@@ -321,6 +351,9 @@ impl Gui {
             show_trouble: false,
         };
         theme::install(ctx);
+        apply_theme(ctx, gui.settings.theme);
+        gui.log.extend(warning);
+        gui.apply_tray();
         gui.reload(ctx);
         if let Some(path) = installer {
             gui.tab = Tab::Monitor;
@@ -642,7 +675,13 @@ impl Gui {
     fn remove_selected(&mut self, ctx: &egui::Context) {
         let (Some(Leftovers { app, items, preview: false, .. }), Ok(root)) = (&self.leftovers, &self.root) else { return };
         let targets: Vec<_> = items.iter().filter(|i| i.1).map(|i| i.0.target.clone()).collect();
-        let (app, others, mode, root) = (app.clone(), self.others(app), self.backup, root.clone());
+        // Só exige o local da quarentena se ela for usada.
+        let root = if self.backup.quarantines() { self.settings.quarantine_root(root) } else { Ok(root.clone()) };
+        let root = match root {
+            Ok(root) => root,
+            Err(e) => return self.log.push(format!("Falha: {e}")),
+        };
+        let (app, others, mode) = (app.clone(), self.others(app), self.backup);
         self.work(ctx, "Removendo…", move || {
             let result = remove::remove(&targets, &others, mode, &root, &app.name);
             Box::new(move |gui, ctx| match result {
@@ -658,7 +697,11 @@ impl Gui {
     }
 
     fn resolve(&mut self, ctx: &egui::Context, action: Action, force: bool) {
-        let Ok(root) = self.root.clone() else { return };
+        let Ok(data) = self.root.clone() else { return };
+        let root = match self.settings.quarantine_root(&data) {
+            Ok(root) => root,
+            Err(e) => return self.log.push(format!("Falha: {e}")),
+        };
         let app = self.selected_app();
         self.work(ctx, "Aplicando solução…", move || {
             let result = blockers::resolve(&action, force, &root);
@@ -710,13 +753,11 @@ impl Gui {
                     })
                 });
             }
-            Pending::Purge(id) => {
-                if let Ok(root) = &self.root {
-                    if let Err(e) = remove::purge(root, &id) {
-                        self.log.push(e);
-                    }
-                    self.backups = remove::list_backups(root);
+            Pending::Purge(root, id) => {
+                if let Err(e) = remove::purge(&root, &id) {
+                    self.log.push(e);
                 }
+                self.refresh_backups();
             }
         }
     }
@@ -737,8 +778,57 @@ impl Gui {
         if tab.is_category() {
             self.category = tab;
         }
-        if let (Tab::Backups, Ok(root)) = (tab, &self.root) {
-            self.backups = remove::list_backups(root);
+        if tab == Tab::Backups {
+            self.refresh_backups();
+        }
+    }
+
+    fn refresh_backups(&mut self) {
+        if let Ok(root) = &self.root {
+            self.backups = remove::list_all(&self.settings.quarantine_roots(root));
+        }
+    }
+
+    /// Janela e bandeja: roda mesmo com a janela escondida.
+    fn window_requests(&mut self, ctx: &egui::Context) {
+        let send = |command| ctx.send_viewport_cmd(command);
+        let show = || {
+            send(egui::ViewportCommand::Visible(true));
+            send(egui::ViewportCommand::Minimized(false));
+            send(egui::ViewportCommand::Focus);
+        };
+        while let Ok(request) = self.requests.try_recv() {
+            match request {
+                tray::Request::Show => show(),
+                tray::Request::Quit if self.busy.is_some() => {
+                    show();
+                    self.log.push("Há um trabalho em andamento; saia quando ele terminar.".into());
+                }
+                tray::Request::Quit => {
+                    self.quitting = true;
+                    send(egui::ViewportCommand::Close);
+                }
+            }
+        }
+        let (closing, minimized) = ctx.input(|i| (i.viewport().close_requested(), i.viewport().minimized));
+        // Sem o ícone não se esconde nada: a janela ficaria sem como voltar.
+        // O `eframe` mostra a janela depois do primeiro quadro, o que desfaria o pedido feito antes.
+        if self.start_hidden && ctx.cumulative_pass_nr() == 0 {
+            ctx.request_repaint();
+        } else if std::mem::take(&mut self.start_hidden) {
+            if self.tray.is_some() && self.settings.minimize_to_tray {
+                send(egui::ViewportCommand::Visible(false));
+            } else {
+                send(egui::ViewportCommand::Minimized(true));
+            }
+        } else if self.tray.is_some() {
+            if closing && self.settings.close_to_tray && !self.quitting {
+                send(egui::ViewportCommand::CancelClose);
+                send(egui::ViewportCommand::Visible(false));
+            } else if minimized == Some(true) && self.settings.minimize_to_tray {
+                send(egui::ViewportCommand::Visible(false));
+                send(egui::ViewportCommand::Minimized(false));
+            }
         }
     }
 
@@ -757,6 +847,10 @@ impl Gui {
 }
 
 impl eframe::App for Gui {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.window_requests(ctx);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let mut reply = None;
@@ -794,6 +888,7 @@ impl eframe::App for Gui {
                 Tab::Leftovers => self.leftovers_tab(ui),
                 Tab::Backups => self.backups_tab(ui),
                 Tab::Monitor => self.monitor_tab(ui),
+                Tab::Settings => self.settings_tab(ui),
             });
         });
 
@@ -899,7 +994,7 @@ impl Gui {
             for (tab, name, selected) in tabs {
                 let button = egui::Button::selectable(selected, theme::title(name).size(15.0))
                     .frame_when_inactive(selected)
-                    .min_size(egui::vec2(84.0, 34.0));
+                    .min_size(egui::vec2(72.0, 34.0));
                 if ui.add(button).clicked() {
                     self.switch_tab(tab);
                 }
@@ -907,6 +1002,11 @@ impl Gui {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.button("Sobre").clicked() {
                     self.about = true;
+                }
+                let selected = self.tab == Tab::Settings;
+                let settings = egui::Button::selectable(selected, "Configurações").frame_when_inactive(true);
+                if ui.add(settings).clicked() {
+                    self.open_settings();
                 }
             });
         });

@@ -1,5 +1,6 @@
 //! As telas. Só desenham e disparam as ações definidas em `gui.rs`.
 use super::filters::{LastUse, day};
+use super::preferences::BACKUPS;
 use super::theme::{self, badge, card, danger, empty_state, primary, title};
 use super::{Gui, Leftovers, Pending, RowAction, SortBy, Tab, endangered, mark_all, mark_recommended, marked_kb, size_text, sort_apps, web_url};
 use eframe::egui::{self, RichText, vec2};
@@ -569,12 +570,7 @@ impl Gui {
             card(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(title("Backup (opcional):"));
-                    for (mode, name) in [
-                        (Backup::None, "Sem backup"),
-                        (Backup::Quarantine, "Quarentena"),
-                        (Backup::RestorePoint, "Ponto de restauração"),
-                        (Backup::Both, "Os dois"),
-                    ] {
+                    for (mode, name) in BACKUPS {
                         ui.selectable_value(&mut self.backup, mode, name);
                     }
                 });
@@ -635,14 +631,13 @@ impl Gui {
 
     pub(super) fn backups_tab(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
-        let Ok(root) = self.root.clone() else { return };
         ui.label(RichText::new("Backups").heading());
         ui.label(RichText::new("Sessões de quarentena. Restaurar não sobrescreve o que já existe.").weak());
         if self.backups.is_empty() {
             empty_state(ui, theme::HISTORY, "Nenhum backup", "O que for removido com quarentena aparece aqui.");
         }
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            for (id, label, count) in self.backups.clone() {
+            for (root, id, label, count) in self.backups.clone() {
                 card(ui, |ui| {
                     ui.add(egui::Label::new(title(&label)).wrap());
                     let noun = if count == 1 { "item" } else { "itens" };
@@ -663,7 +658,7 @@ impl Gui {
                         }
                         if ui.button("Excluir definitivamente").clicked() {
                             let text = format!("Apagar de vez o backup \"{label}\"? Não será possível restaurar.");
-                            self.confirm = Some((text, Pending::Purge(id.clone())));
+                            self.confirm = Some((text, Pending::Purge(root.clone(), id.clone())));
                         }
                     });
                 });

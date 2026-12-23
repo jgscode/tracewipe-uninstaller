@@ -49,7 +49,7 @@ Até 2026-12-23. O detalhe de cada item está no `git log`.
 |---|---|---|
 | Inventário | clássicos, MSI e Store; ícone, tamanho, versão, plataforma, empresa, site, comentário, data; busca por campo | `590ec67`, `c20e054` |
 | Remoção | proteção central, quarentena com restauração, ponto de restauração | `20965ca` |
-| Desinstalação | desinstalador oficial, varredura de resíduos, remoção forçada | `c03afef` |
+| Desinstalação | desinstalador oficial, varredura de resíduos, prévia sem remover, remoção forçada | `c03afef`, `c20e054` |
 | Bloqueios | processos, serviços, inicialização; reiniciar e tentar de novo | `0267c61` |
 | Monitor | antes/depois de instalar; "Instalação Monitorada" no Explorer; escolha do instalador | `6c0e4d2`, `c20e054` |
 | Agentes | servidor MCP, somente leitura por padrão, aprovação da pessoa | `6c961f6` |

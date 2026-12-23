@@ -1,6 +1,6 @@
 //! Barreira única entre uma sugestão de resíduo e a exclusão. `remove` sempre passa por aqui.
 use crate::inventory::{App, Hive, RegPath, UNINSTALL};
-use crate::sys::{self, env_path, windir};
+use crate::sys::{env_path, windir};
 use std::os::windows::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::RwLock;
@@ -30,7 +30,7 @@ fn protected_roots() -> Vec<PathBuf> {
             roots.extend(subs.iter().map(|s| base.join(s)));
         }
     };
-    const PF: &[&str] = &["Common Files", "Common Files\\Microsoft Shared", "Microsoft", "WindowsApps", "Windows NT", "TraceWipe", "LimpaTotal"];
+    const PF: &[&str] = &["Common Files", "Common Files\\Microsoft Shared", "Microsoft", "WindowsApps", "Windows NT", "TraceWipe"];
     add("ProgramFiles", PF);
     add("ProgramFiles(x86)", PF);
     add("ProgramW6432", PF);
@@ -43,7 +43,7 @@ fn protected_roots() -> Vec<PathBuf> {
     ];
     add("ProgramData", MENU);
     add("APPDATA", MENU);
-    add("LOCALAPPDATA", &["Microsoft", "Microsoft\\Windows", "Packages", "Programs", "Temp", "TraceWipe", "LimpaTotal"]);
+    add("LOCALAPPDATA", &["Microsoft", "Microsoft\\Windows", "Packages", "Programs", "Temp", "TraceWipe"]);
     add("PUBLIC", &["Desktop", "Documents"]);
     add(
         "USERPROFILE",
@@ -91,8 +91,7 @@ pub fn check_path(path: &Path, others: &[App]) -> Result<(), String> {
             return deny("pasta protegida do sistema ou do perfil");
         }
     }
-    // A pasta com o nome antigo continua protegida: pode guardar backups ainda não movidos.
-    let ours = |base: &Path| ["TraceWipe", sys::LEGACY_NAME].iter().any(|n| is_within(path, &base.join(n)));
+    let ours = |base: &Path| is_within(path, &base.join("TraceWipe"));
     for var in ["ProgramFiles", "ProgramFiles(x86)"] {
         if let Some(pf) = env_path(var)
             && (is_within(path, &pf.join("WindowsApps")) || ours(&pf))

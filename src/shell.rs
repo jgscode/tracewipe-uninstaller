@@ -4,8 +4,6 @@ use std::path::Path;
 
 
 const VERB: &str = "TraceWipe.Monitorar";
-/// Verbo gravado com o nome anterior; é retirado quando o atual é ligado ou desligado.
-const LEGACY_VERB: &str = "LimpaTotal.Monitorar";
 
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub enum State {
@@ -58,15 +56,12 @@ fn state_of(exe: &Path, verb: &str) -> State {
 }
 
 pub fn state(exe: &Path) -> State {
-    match state_of(exe, VERB) {
-        State::Off if state_of(exe, LEGACY_VERB) != State::Off => State::Stale,
-        state => state,
-    }
+    state_of(exe, VERB)
 }
 
 pub fn set_enabled(exe: &Path, enabled: bool) -> Result<(), String> {
     let result = if enabled { register(exe, VERB) } else { unregister(VERB) };
-    result.and_then(|()| unregister(LEGACY_VERB)).map_err(|e| format!("menu de contexto: {e}"))
+    result.map_err(|e| format!("menu de contexto: {e}"))
 }
 
 #[cfg(test)]

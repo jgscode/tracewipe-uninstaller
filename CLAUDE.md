@@ -1,9 +1,5 @@
 # TraceWipe
 
-Chamava-se **LimpaTotal** durante o desenvolvimento. O nome antigo aparece no
-código só para migrar e proteger dados de instalações anteriores (`sys::LEGACY_NAME`, verbo legado em
-`shell.rs`, raízes em `protect.rs`): não remova.
-
 Desinstalador para Windows 10/11 em Rust, no estilo do Revo Uninstaller: roda o desinstalador
 oficial, procura resíduos e remove o que a pessoa aprovar. Tem janela gráfica (egui) e um
 servidor MCP para agentes de IA sobre o mesmo núcleo.
@@ -83,7 +79,7 @@ Até 2026-12-23 (versão 0.2.0). O detalhe de cada item está no `git log`.
 ```
 cargo build                    # depuração: não pede administrador
 cargo build --release          # tracewipe.exe (pede administrador) e tracewipe-mcp.exe
-cargo test                     # em 2026-12-23: 41 na biblioteca + 5 na janela
+cargo test                     # em 2026-12-23: 40 na biblioteca + 5 na janela
 cargo clippy --all-targets     # precisa ficar sem avisos
 .\installer\build.ps1          # instalador em target\installer (exige Inno Setup 6)
 ```

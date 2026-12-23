@@ -76,6 +76,44 @@ pub fn restrict(dir: &Path) -> Result<(), String> {
     run(c).map(drop)
 }
 
+pub fn give_to_admins(dir: &Path) -> Result<(), String> {
+    let mut c = system_exe("icacls.exe");
+    c.arg(dir).args(["/setowner", "*S-1-5-32-544"]);
+    run(c).map(drop)
+}
+
+/// Um programa sem elevação não consegue criar nada com este dono.
+pub fn owned_by_admins(path: &Path) -> bool {
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Authorization::{GetNamedSecurityInfoW, SE_FILE_OBJECT};
+    use windows_sys::Win32::Security::{
+        IsWellKnownSid, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, WinBuiltinAdministratorsSid,
+        WinLocalSystemSid,
+    };
+    let name = wide(path);
+    let mut owner: PSID = std::ptr::null_mut();
+    let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+    let null = std::ptr::null_mut();
+    unsafe {
+        let status = GetNamedSecurityInfoW(
+            name.as_ptr(),
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            &mut owner,
+            null,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut descriptor,
+        );
+        let ours = status == 0
+            && (IsWellKnownSid(owner, WinBuiltinAdministratorsSid) != 0 || IsWellKnownSid(owner, WinLocalSystemSid) != 0);
+        if !descriptor.is_null() {
+            LocalFree(descriptor);
+        }
+        ours
+    }
+}
+
 /// Só discos fixos com NTFS seguram as permissões dos backups.
 pub fn is_fixed_ntfs(path: &Path) -> bool {
     use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, GetVolumeInformationW};
@@ -122,9 +160,10 @@ pub fn set_start_with_windows(enabled: bool) -> Result<(), String> {
     // Sem isso a tarefa não roda na bateria e é encerrada depois de 72 horas.
     powershell(&format!(
         "$u=[Security.Principal.WindowsIdentity]::GetCurrent().Name;\
+         $t=New-ScheduledTaskTrigger -AtLogOn -User $u;$t.Delay='PT10S';\
          Register-ScheduledTask -Force -TaskName '{STARTUP_TASK}' \
          -Action (New-ScheduledTaskAction -Execute '{exe}') \
-         -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $u) \
+         -Trigger $t \
          -Principal (New-ScheduledTaskPrincipal -UserId $u -LogonType Interactive -RunLevel Highest) \
          -Settings (New-ScheduledTaskSettingsSet -ExecutionTimeLimit 0 -AllowStartIfOnBatteries \
          -DontStopIfGoingOnBatteries)|Out-Null"

@@ -92,7 +92,7 @@ de um plano de varredura e sempre usa a quarentena.
   inicia com o Windows parece sempre recente.
 - O backup do registro não preserva permissões das chaves. Serviço restaurado exige reinício.
 - Se a elevação usar a senha de outra conta, HKCU e AppData serão os dela.
-- Os backups ficam em `%ProgramFiles%\TraceWipe\dados` (elevado) ou `%LOCALAPPDATA%\TraceWipe\dados`.
+- Os backups ficam em `%ProgramFiles%\TraceWipe\dados` (elevado) ou `%LOCALAPPDATA%\TraceWipe\dados`, ou em `TraceWipe` dentro da pasta escolhida em Configurações. O desinstalador só oferece apagar `dados`; uma quarentena em outro disco permanece.
   Desinstalar o TraceWipe os mantém, a menos que você peça o contrário.
 
 ## Licença

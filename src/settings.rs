@@ -63,9 +63,13 @@ impl Settings {
     /// Onde guardar os próximos backups. Se o local escolhido sumiu (disco removido), é erro:
     /// nunca trocar de lugar em silêncio.
     pub fn quarantine_root(&self, data: &Path) -> Result<PathBuf, String> {
+        self.quarantine_root_as(data, sys::is_admin())
+    }
+
+    fn quarantine_root_as(&self, data: &Path, admin: bool) -> Result<PathBuf, String> {
         match &self.quarantine_dir {
             None => Ok(data.to_path_buf()),
-            Some(dir) if dir.join(MARK).is_file() => Ok(dir.clone()),
+            Some(dir) if usable(dir, admin) => Ok(dir.clone()),
             Some(dir) => Err(format!(
                 "a pasta de quarentena {} não está acessível; reconecte o disco ou mude em Configurações",
                 dir.display()
@@ -75,9 +79,13 @@ impl Settings {
 
     /// Todos os lugares que podem ter backups.
     pub fn quarantine_roots(&self, data: &Path) -> Vec<PathBuf> {
+        self.quarantine_roots_as(data, sys::is_admin())
+    }
+
+    fn quarantine_roots_as(&self, data: &Path, admin: bool) -> Vec<PathBuf> {
         let mut roots = vec![data.to_path_buf()];
         for dir in self.quarantine_dir.iter().chain(&self.previous_dirs) {
-            if !roots.iter().any(|r| norm(r) == norm(dir)) {
+            if usable(dir, admin) && !roots.iter().any(|r| norm(r) == norm(dir)) {
                 roots.push(dir.clone());
             }
         }
@@ -90,7 +98,8 @@ impl Settings {
     }
 
     fn set_quarantine_as(&mut self, chosen: Option<&Path>, admin: bool) -> Result<(), String> {
-        let new = chosen.map(|dir| prepare(dir, admin)).transpose()?;
+        let known: Vec<PathBuf> = self.quarantine_dir.iter().chain(&self.previous_dirs).cloned().collect();
+        let new = chosen.map(|dir| prepare(dir, admin, &known)).transpose()?;
         if let Some(old) = std::mem::replace(&mut self.quarantine_dir, new)
             && !self.previous_dirs.contains(&old)
         {
@@ -123,18 +132,27 @@ fn check_location(chosen: &Path, admin: bool) -> Result<(), String> {
     Ok(())
 }
 
-fn prepare(chosen: &Path, admin: bool) -> Result<PathBuf, String> {
+/// A marca sozinha não prova nada: quem escreve no disco pode trocar a pasta por outra, com um
+/// manifesto falso. Elevado, só vale pasta que pertença aos administradores.
+fn usable(dir: &Path, admin: bool) -> bool {
+    dir.join(MARK).is_file() && !dir.ancestors().any(protect::is_reparse) && (!admin || sys::owned_by_admins(dir))
+}
+
+/// `known` são as quarentenas já criadas por nós; qualquer outra subpasta existente é recusada.
+fn prepare(chosen: &Path, admin: bool, known: &[PathBuf]) -> Result<PathBuf, String> {
     check_location(chosen, admin)?;
     let dir = chosen.join(FOLDER);
-    let in_use = fs::read_dir(&dir).is_ok_and(|mut entries| entries.next().is_some());
-    if protect::is_reparse(&dir) || (in_use && !dir.join(MARK).is_file()) {
-        return Err(format!("{} já existe e não é uma quarentena do TraceWipe", dir.display()));
+    if known.iter().any(|k| norm(k) == norm(&dir)) && usable(&dir, admin) {
+        return Ok(dir);
     }
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    if admin {
-        sys::restrict(&dir)?;
+    // `create_dir` falha se já existir, mesmo vazia: poderia ter permissões de outra pessoa.
+    fs::create_dir(&dir).map_err(|e| format!("não foi possível criar {}: {e}", dir.display()))?;
+    let done = if admin { sys::restrict(&dir).and_then(|()| sys::give_to_admins(&dir)) } else { Ok(()) }
+        .and_then(|()| fs::write(dir.join(MARK), "").map_err(|e| e.to_string()));
+    if let Err(e) = done {
+        let _ = fs::remove_dir(&dir);
+        return Err(e);
     }
-    fs::write(dir.join(MARK), "").map_err(|e| e.to_string())?;
     Ok(dir)
 }
 
@@ -147,7 +165,7 @@ mod tests {
     fn keeps_old_places_and_refuses_folders_in_use() {
         let base = std::env::temp_dir().join(format!("tracewipe-config-{}", std::process::id()));
         let (data, one, two) = (base.join("dados"), base.join("um"), base.join("dois"));
-        for dir in [&data, &one, &two.join(FOLDER)] {
+        for dir in [&data, &one, &two] {
             fs::create_dir_all(dir).unwrap();
         }
         assert_eq!(Settings::load(&data), (Settings::default(), None));
@@ -158,19 +176,22 @@ mod tests {
         settings.set_quarantine_as(Some(&one), false).unwrap();
         settings.save(&data).unwrap();
         assert_eq!(Settings::load(&data).0, settings);
-        assert_eq!(settings.quarantine_root(&data), Ok(one.join(FOLDER)));
+        assert_eq!(settings.quarantine_root_as(&data, false), Ok(one.join(FOLDER)));
         assert!(protect::check_path(&one.join(FOLDER).join("x"), &[]).is_err());
 
-        // Subpasta de outra pessoa: recusada, e a escolha anterior continua.
+        // Subpasta que não criamos, mesmo vazia ou com a marca: recusada, e a escolha anterior continua.
+        fs::create_dir(two.join(FOLDER)).unwrap();
+        assert!(settings.set_quarantine_as(Some(&two), false).is_err());
+        fs::write(two.join(FOLDER).join(MARK), "").unwrap();
         fs::write(two.join(FOLDER).join("alheio.txt"), "x").unwrap();
         assert!(settings.set_quarantine_as(Some(&two), false).is_err());
         assert!(settings.set_quarantine_as(Some(Path::new(r"\\servidor\pasta")), false).is_err());
-        assert_eq!(settings.quarantine_root(&data), Ok(one.join(FOLDER)));
+        assert_eq!(settings.quarantine_root_as(&data, false), Ok(one.join(FOLDER)));
 
         assert!(check_location(&two, true).is_err(), "perfil de usuário com elevação");
         settings.set_quarantine(None).unwrap();
-        assert_eq!(settings.quarantine_root(&data), Ok(data.clone()));
-        assert_eq!(settings.quarantine_roots(&data), [data.clone(), one.join(FOLDER)]);
+        assert_eq!(settings.quarantine_root_as(&data, false), Ok(data.clone()));
+        assert_eq!(settings.quarantine_roots_as(&data, false), [data.clone(), one.join(FOLDER)]);
 
         // Backups em dois lugares: os dois listados, e cada um restaura de onde está.
         let file = |name: &str| {
@@ -186,8 +207,8 @@ mod tests {
         };
         let (old, new) = (file("antigo.txt"), file("novo.txt"));
         take(&old, &one.join(FOLDER));
-        take(&new, &settings.quarantine_root(&data).unwrap());
-        let backups = remove::list_all(&settings.quarantine_roots(&data));
+        take(&new, &settings.quarantine_root_as(&data, false).unwrap());
+        let backups = remove::list_all(&settings.quarantine_roots_as(&data, false));
         assert_eq!(backups.len(), 2, "{backups:?}");
         for (root, id, ..) in &backups {
             remove::restore(root, id).unwrap();
@@ -197,7 +218,7 @@ mod tests {
         // Disco que sumiu: erro, sem voltar ao padrão sozinho.
         settings.set_quarantine_as(Some(&one), false).unwrap();
         fs::remove_dir_all(&one).unwrap();
-        assert!(settings.quarantine_root(&data).is_err());
+        assert!(settings.quarantine_root_as(&data, false).is_err());
         protect::keep(Vec::new());
         fs::remove_dir_all(base).unwrap();
     }

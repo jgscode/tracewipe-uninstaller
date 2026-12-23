@@ -88,10 +88,17 @@ impl Gui {
             ui.label(title("Inicialização"));
             let mut autostart = self.autostart;
             if ui.checkbox(&mut autostart, "Iniciar com o Windows").changed() {
-                if let Err(e) = sys::set_start_with_windows(autostart) {
-                    self.log.push(format!("Falha: {e}"));
-                }
-                self.autostart = sys::starts_with_windows();
+                // Cria a tarefa pelo PowerShell: fora da thread da janela.
+                self.work(&ctx, "Configurando a inicialização…", move || {
+                    let result = sys::set_start_with_windows(autostart);
+                    let enabled = sys::starts_with_windows();
+                    Box::new(move |gui, _| {
+                        gui.autostart = enabled;
+                        if let Err(e) = result {
+                            gui.log.push(format!("Falha: {e}"));
+                        }
+                    })
+                });
             }
             ui.checkbox(&mut self.settings.start_minimized, "Iniciar minimizado");
         });

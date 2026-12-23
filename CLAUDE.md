@@ -179,7 +179,9 @@ Um erro aqui apaga dados de verdade.
 11. A quarentena pode ir para `<escolhida>\TraceWipe` (`settings.rs`): só disco fixo NTFS, sem junction,
     fora do Windows e, elevado, fora dos perfis. A ACL restrita vai **só na subpasta**, nunca na pasta
     escolhida. Trocar de local não move nada: os anteriores continuam listados e protegidos
-    (`protect::keep`). Local inacessível é erro, nunca volta ao padrão em silêncio. Monitor, `retomar.txt`
+    (`protect::keep`). A marca `tracewipe.quarentena` não basta: elevado, a subpasta precisa **pertencer aos
+    Administradores** (`sys::owned_by_admins`), senão um programa comum plantaria um manifesto falso; subpasta
+    existente que não criamos é recusada. Local inacessível é erro, nunca volta ao padrão em silêncio. Monitor, `retomar.txt`
     e `config.json` ficam sempre em `dados`.
 12. "Iniciar com o Windows" é tarefa agendada com privilégio alto, só com o `.exe` em Arquivos de Programas.
     O estado exibido vem da tarefa real, não do JSON. Não troque por chave `Run`.
@@ -196,7 +198,7 @@ Um erro aqui apaga dados de verdade.
 - Aba ativa precisa de `frame_when_inactive(selected)`, senão o destaque não aparece.
 - Controles personalizados precisam ser acessíveis (botões comuns; `CollapsingHeader` não expõe
   clique à automação).
-- Segue o tema claro/escuro do sistema. Verifique os dois e a janela mínima (760×500).
+- Segue o tema claro/escuro do sistema. Verifique os dois e a janela mínima (760×600).
 - Ao abrir o painel de detalhes a tabela troca de colunas e de `id_salt`; por isso o clique
   direito não seleciona a linha (o menu fecharia).
 - O log é o único lugar com o resultado das ações: fica no rodapé e abre sozinho em falha.

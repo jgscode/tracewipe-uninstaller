@@ -662,12 +662,15 @@ impl eframe::App for Gui {
         }
         let idle = self.busy.is_none();
 
-        egui::Panel::top("topo").show(ui, |ui| {
+        let top = theme::page(ui, egui::Margin::symmetric(theme::EDGE, theme::ITEM));
+        egui::Panel::top("topo").frame(top).show(ui, |ui| {
             ui.add_enabled_ui(self.confirm.is_none(), |ui| self.navigation(ui));
         });
-        egui::Panel::bottom("registro").show(ui, |ui| self.status_bar(ui));
+        let bottom = theme::page(ui, egui::Margin::symmetric(theme::EDGE, theme::ITEM));
+        egui::Panel::bottom("registro").frame(bottom).show(ui, |ui| self.status_bar(ui));
 
-        egui::CentralPanel::default().show(ui, |ui| {
+        let center = theme::page(ui, egui::Margin::symmetric(theme::EDGE, theme::BLOCK));
+        egui::CentralPanel::default().frame(center).show(ui, |ui| {
             ui.add_enabled_ui(idle && self.confirm.is_none(), |ui| match self.tab {
                 Tab::Apps | Tab::Store => self.apps_tab(ui),
                 Tab::Features => self.features_tab(ui),
@@ -679,7 +682,8 @@ impl eframe::App for Gui {
 
         // Sem botão e sem fechar com Esc: some sozinho quando o trabalho termina.
         if let (Some((label, _)), Some(hint)) = (&self.busy, &self.notice) {
-            egui::Modal::new(egui::Id::unique("aguarde")).show(&ctx, |ui| {
+            let frame = egui::Frame::popup(&ctx.global_style()).inner_margin(egui::Margin::same(24));
+            egui::Modal::new(egui::Id::unique("aguarde")).frame(frame).show(&ctx, |ui| {
                 ui.set_width(380.0);
                 ui.vertical_centered(|ui| {
                     ui.add(egui::Spinner::new().size(36.0));
@@ -692,9 +696,11 @@ impl eframe::App for Gui {
         }
 
         if let Some((text, pending)) = self.confirm.clone() {
-            let modal = egui::Modal::new(egui::Id::unique("confirmar")).show(&ctx, |ui| {
+            let frame = egui::Frame::popup(&ctx.global_style()).inner_margin(egui::Margin::same(24));
+            let modal = egui::Modal::new(egui::Id::unique("confirmar")).frame(frame).show(&ctx, |ui| {
                 ui.set_width(420.0);
                 ui.label(egui::RichText::new(pending.title()).heading());
+                ui.add_space(4.0);
                 ui.add(egui::Label::new(&text).wrap());
                 ui.add_space(8.0);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

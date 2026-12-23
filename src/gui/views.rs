@@ -123,7 +123,9 @@ impl Gui {
         });
 
         if let Some(app) = self.selected_app() {
-            egui::Panel::right("detalhes").resizable(true).default_size(330.0).size_range(280.0..=460.0).show(ui, |ui| {
+            let side = theme::page(ui, egui::Margin { left: theme::EDGE, ..Default::default() });
+            let panel = egui::Panel::right("detalhes").resizable(true).default_size(340.0).size_range(290.0..=470.0);
+            panel.frame(side).show(ui, |ui| {
                 egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| self.details(ui, &app));
             });
         }
@@ -236,8 +238,11 @@ impl Gui {
                 if value.trim().is_empty() {
                     continue;
                 }
+                // Rótulo colado ao próprio valor; a folga separa um par do outro.
                 ui.label(RichText::new(label).small().weak());
+                ui.add_space(-6.0);
                 ui.add(egui::Label::new(value).wrap());
+                ui.add_space(2.0);
             }
             if !app.website.is_empty() {
                 ui.label(RichText::new("Site").small().weak());
@@ -297,6 +302,7 @@ impl Gui {
             let height = ui.available_height();
             // Rótulos não selecionáveis, para o clique chegar à linha.
             ui.style_mut().interaction.selectable_labels = false;
+            ui.spacing_mut().item_spacing.x = f32::from(theme::EDGE);
             let mut table = TableBuilder::new(ui)
                 .id_salt(compact)
                 .striped(true)
@@ -416,6 +422,7 @@ impl Gui {
         let good = theme::palette(ui.visuals().dark_mode).good;
         egui::ScrollArea::horizontal().auto_shrink(false).show(ui, |ui| {
             let height = ui.available_height();
+            ui.spacing_mut().item_spacing.x = f32::from(theme::EDGE);
             TableBuilder::new(ui)
                 .striped(true)
                 .resizable(true)
@@ -509,8 +516,8 @@ impl Gui {
         // A barra de ação fica sempre à vista, abaixo da lista.
         let count = items.iter().filter(|i| i.1).count();
         let personal = items.iter().filter(|i| i.1 && i.0.user_data).count();
-        egui::Panel::bottom("acoes").show(ui, |ui| {
-            ui.add_space(8.0);
+        let bar = theme::page(ui, egui::Margin { top: theme::BLOCK, ..Default::default() });
+        egui::Panel::bottom("acoes").frame(bar).show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 theme::visible_boxes(ui);
                 ui.label(title("Antes de remover, guardar em:"));

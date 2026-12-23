@@ -2,6 +2,11 @@
 use eframe::egui::{self, Color32, CornerRadius, FontFamily, FontId, Margin, RichText, Stroke, TextStyle, Theme, vec2};
 use std::sync::Arc;
 
+/// Escala de espaçamento: borda da janela, entre blocos e entre itens (o `item_spacing`).
+pub const EDGE: i8 = 16;
+pub const BLOCK: i8 = 12;
+pub const ITEM: i8 = 8;
+
 pub const SEARCH: &str = "\u{E721}";
 pub const PACKAGE: &str = "\u{E7B8}";
 pub const CLEAN: &str = "\u{E74D}";
@@ -96,7 +101,8 @@ fn apply(style: &mut egui::Style, dark: bool) {
         (TextStyle::Monospace, FontId::new(13.0, FontFamily::Monospace)),
     ]
     .into();
-    style.spacing.item_spacing = vec2(8.0, 8.0);
+    style.spacing.item_spacing = vec2(f32::from(ITEM), f32::from(ITEM));
+    style.spacing.menu_margin = Margin::same(ITEM);
     style.spacing.button_padding = vec2(12.0, 6.0);
     style.spacing.interact_size.y = 30.0;
     style.spacing.icon_width = 18.0;
@@ -146,6 +152,11 @@ pub fn visible_boxes(ui: &mut egui::Ui) {
     ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::new(1.0, color);
 }
 
+/// Fundo de um painel da janela, com o respiro pedido.
+pub fn page(ui: &egui::Ui, margin: Margin) -> egui::Frame {
+    egui::Frame::new().fill(ui.visuals().panel_fill).inner_margin(margin)
+}
+
 pub fn title(text: impl Into<String>) -> RichText {
     RichText::new(text).family(semibold())
 }
@@ -188,7 +199,8 @@ pub fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
         .fill(p.surface)
         .stroke(Stroke::new(1.0, p.border))
         .corner_radius(CornerRadius::same(10))
-        .inner_margin(Margin::same(14))
+        .inner_margin(Margin::same(EDGE))
+        .outer_margin(Margin { top: BLOCK - ITEM, ..Default::default() })
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             add(ui)

@@ -45,13 +45,15 @@ Não remova nem mude o comportamento destes sem decisão explícita.
   arquivo instalador pela própria aba.
 - Abas App, Resíduos, Backups e Monitor; dentro de App, as sub-abas Normais, Microsoft Store e
   Recursos do Windows.
+- Página de Configurações: caminho da quarentena, iniciar com o Windows, iniciar minimizado, fechar para
+  a bandeja, minimizar para a bandeja, backup padrão e tema. Sem opção de desligar confirmações.
 - Toda ação destrutiva pede confirmação: **Sim (Enter) / Não (Esc)**.
 - Menu de botão direito na lista, aviso central enquanto o desinstalador abre, nível de risco em
   cada resíduo e espaçamento coerente, sem exagero.
 
 ## Implementado
 
-Até 2026-12-23. O detalhe de cada item está no `git log`.
+Até 2026-12-23 (versão 0.2.0). O detalhe de cada item está no `git log`.
 
 | Área | O que existe | Commits |
 |---|---|---|
@@ -71,6 +73,8 @@ Até 2026-12-23. O detalhe de cada item está no `git log`.
 | Marcar todos | marca todos os resíduos, menos o grupo "Preservar" e pastas que o contêm | `9201d52` |
 | Espaço | tamanho de cada arquivo ou pasta, medido em segundo plano, e total dos marcados | 2026-12-23 |
 | Último uso | estimativa por UserAssist, Prefetch e processos abertos; filtro, coluna e detalhe | `c5b72b5`, 2026-12-23 |
+| Configurações | gravadas em `dados\config.json`; quarentena em outro disco, tarefa de início, tema, backup padrão | 0.2.0 |
+| Bandeja | fechar/minimizar para a bandeja; uma instância só (a segunda abertura mostra a primeira) | 0.2.0 |
 | Sobre | versão, autor, licença, repositório e pasta de dados (vêm do `Cargo.toml`) | 0.1.0 |
 | Instalador | Inno Setup; mantém os backups ao desinstalar; o app não desinstala a si mesmo | 0.1.0 |
 
@@ -79,7 +83,7 @@ Até 2026-12-23. O detalhe de cada item está no `git log`.
 ```
 cargo build                    # depuração: não pede administrador
 cargo build --release          # tracewipe.exe (pede administrador) e tracewipe-mcp.exe
-cargo test                     # em 2026-12-23: 40 na biblioteca + 5 na janela
+cargo test                     # em 2026-12-23: 41 na biblioteca + 5 na janela
 cargo clippy --all-targets     # precisa ficar sem avisos
 .\installer\build.ps1          # instalador em target\installer (exige Inno Setup 6)
 ```
@@ -118,6 +122,9 @@ cargo clippy --all-targets     # precisa ficar sem avisos
 | `shell.rs` | verbo do menu de contexto (HKCU, `.exe`/`.msi`) |
 | `features.rs` | recursos opcionais do Windows (PowerShell) |
 | `usage.rs` | último uso estimado de cada programa (só leitura) |
+| `settings.rs` | preferências e locais de quarentena |
+| `gui/preferences.rs` | página de Configurações |
+| `gui/tray.rs` | ícone na bandeja e instância única |
 | `media.rs` | ícones, plataforma do PE, tamanho de pasta |
 | `sys.rs` | elevação, pasta de dados, ponto de restauração, reinício com retomada |
 | `mcp.rs` | servidor MCP (JSON-RPC por stdio, escrito à mão) |
@@ -129,7 +136,8 @@ cargo clippy --all-targets     # precisa ficar sem avisos
 | `gui/theme.rs` | cores claro/escuro, fontes do Windows, espaçamento, componentes |
 
 Pasta de dados (quarentena e monitor): `%ProgramFiles%\TraceWipe\dados` quando elevado
-(com ACL só para administradores), senão `%LOCALAPPDATA%\TraceWipe\dados`.
+(com ACL só para administradores), senão `%LOCALAPPDATA%\TraceWipe\dados`. Um `cargo run` de um terminal
+elevado usa a de `Program Files`: ao testar configurações, confira qual vale e apague o `config.json` depois.
 
 ## Regras de segurança (invariantes)
 
@@ -167,6 +175,15 @@ Um erro aqui apaga dados de verdade.
    **Teste nunca escreve no `PATH` real.**
 10. `work()` substitui `busy`: nenhum botão que dispare trabalho pode ficar clicável enquanto há
    outro em andamento (hoje: `add_enabled_ui` no painel central e o aviso modal `notice`).
+
+11. A quarentena pode ir para `<escolhida>\TraceWipe` (`settings.rs`): só disco fixo NTFS, sem junction,
+    fora do Windows e, elevado, fora dos perfis. A ACL restrita vai **só na subpasta**, nunca na pasta
+    escolhida. Trocar de local não move nada: os anteriores continuam listados e protegidos
+    (`protect::keep`). Local inacessível é erro, nunca volta ao padrão em silêncio. Monitor, `retomar.txt`
+    e `config.json` ficam sempre em `dados`.
+12. "Iniciar com o Windows" é tarefa agendada com privilégio alto, só com o `.exe` em Arquivos de Programas.
+    O estado exibido vem da tarefa real, não do JSON. Não troque por chave `Run`.
+13. Sem ícone na bandeja a janela nunca é escondida.
 
 ## Interface
 
@@ -208,10 +225,13 @@ UAC a partir do Explorer; ativar/desativar recurso do Windows; teclas Enter/Esc 
 diálogo (só teste unitário); redirecionamento para os bloqueios quando a desinstalação falha; remoção de classes e variáveis
 de programas reais (só chaves e variáveis de teste); remoção sem backup pela janela (só teste do
 núcleo, em pasta temporária).
+Também: criar a tarefa de início pelo app instalado (só o comando foi testado, com outro nome), o início no
+logon, clique e menu do ícone da bandeja (inclusive "Sair") e o seletor da pasta de quarentena.
 Não diga que funcionam sem testar.
 
 ## Pendências conhecidas
 
+- Abrir um instalador monitorado com o app já na bandeja cria uma segunda instância (e um segundo ícone).
 - "Último uso" é estimativa: vem do perfil da conta que elevou, o Prefetch casa só pelo nome do
   executável (nome repetido entre programas é descartado) e o que inicia com o Windows ou roda em
   segundo plano parece sempre recente.

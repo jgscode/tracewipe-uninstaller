@@ -29,6 +29,7 @@ foi encontrado e qual o **risco** de removê-lo. Nada é apagado sem você aprov
 | 🔎 **Sobras** | Pastas, registro, serviços, tarefas, atalhos, protocolos, menus de contexto, componentes COM, variáveis e trechos do `PATH` |
 | 👀 **Prévia** | Veja os resíduos antes de desinstalar, sem remover nada |
 | 🚦 **Risco** | Baixo, médio e alto; só o baixo vem marcado, e projetos (`.git`) ficam em "Preservar" |
+| ⚙️ **Configurações** | Pasta da quarentena, início com o Windows, bandeja do sistema, backup padrão e tema |
 | ♻️ **Backup à escolha** | Por padrão apaga de vez e libera o espaço; se quiser voltar atrás, quarentena restaurável e/ou ponto de restauração |
 | 🧱 **Bloqueios** | Acha processos, serviços e inicialização que travam a desinstalação e sugere a saída |
 | 🎥 **Instalação monitorada** | Registra o que um instalador cria, direto do menu de botão direito |

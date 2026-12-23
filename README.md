@@ -11,7 +11,9 @@ cargo build --release
 
 ## A janela
 
-- **Programas:** ícone, nome, versão, empresa, tamanho, plataforma, data de instalação, site e
+- **Recursos do Windows:** os de "Ativar ou desativar recursos do Windows", com desativar e
+  reativar. Recursos opcionais de Configurações (capabilities) não entram.
+- **Programas** (clássicos) e **Store:** ícone, nome, versão, empresa, tamanho, plataforma, data de instalação, site e
   comentário, com busca por campo. `~` marca valor medido ou estimado; vazio é dado que o
   programa não informa.
 - **Ver resíduos (sem remover):** prévia do que sobraria, antes de desinstalar.

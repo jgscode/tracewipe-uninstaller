@@ -1,6 +1,7 @@
 //! Janela do LimpaTotal. Tudo que demora roda em outra thread e devolve uma atualização de estado.
 use eframe::egui;
 use limpatotal::blockers::{self, Action, Blocker};
+use limpatotal::features::{self, Feature, State};
 use egui_extras::{Column, TableBuilder};
 use limpatotal::inventory::{self, App, Field, Source};
 use limpatotal::remove::{self, Backup};
@@ -15,9 +16,18 @@ type Update = Box<dyn FnOnce(&mut Gui, &egui::Context) + Send>;
 #[derive(PartialEq, Clone, Copy)]
 enum Tab {
     Apps,
+    Store,
+    Features,
     Leftovers,
     Backups,
     Monitor,
+}
+
+impl Tab {
+    /// Sub-abas de "App".
+    fn is_category(self) -> bool {
+        matches!(self, Tab::Apps | Tab::Store | Tab::Features)
+    }
 }
 
 /// Ícone ou tamanho calculado em segundo plano.
@@ -87,12 +97,17 @@ enum Pending {
     Kill(Action),
     Reboot(String),
     Purge(String),
+    Feature { name: String, enable: bool },
 }
 
 pub struct Gui {
     root: Result<PathBuf, String>,
     tab: Tab,
+    /// Última sub-aba de "App" aberta.
+    category: Tab,
     apps: Vec<App>,
+    /// `None` até a aba ser aberta pela primeira vez.
+    features: Option<Vec<Feature>>,
     filter: String,
     field: Field,
     icons: HashMap<String, egui::TextureHandle>,
@@ -117,7 +132,9 @@ impl Gui {
         let mut gui = Gui {
             root: sys::data_dir(),
             tab: Tab::Apps,
+            category: Tab::Apps,
             apps: Vec::new(),
+            features: None,
             filter: String::new(),
             field: Field::All,
             icons: HashMap::new(),
@@ -252,7 +269,9 @@ impl Gui {
                 gui.log.extend(warning);
                 gui.start_media(&gui_ctx);
                 if let Some(id) = gui.resume.take() {
-                    if gui.apps.iter().any(|a| a.id == id) {
+                    if let Some(app) = gui.apps.iter().find(|a| a.id == id) {
+                        gui.tab = if app.source == Source::Store { Tab::Store } else { Tab::Apps };
+                        gui.category = gui.tab;
                         gui.selected = Some(id);
                         gui.log.push("Computador reiniciado. Tente desinstalar o programa selecionado de novo.".into());
                     } else {
@@ -390,6 +409,20 @@ impl Gui {
                     self.log.push("Reiniciando em 30 s. Para cancelar: shutdown /a".into());
                 }
             }
+            Pending::Feature { name, enable } => {
+                self.work(ctx, "Alterando o recurso do Windows…", move || {
+                    let result = features::set(&name, enable);
+                    Box::new(move |gui, ctx| {
+                        let done = if enable { "ativado" } else { "desativado" };
+                        gui.log.push(match result {
+                            Ok(true) => format!("{name}: {done}. Reinicie o computador para concluir."),
+                            Ok(false) => format!("{name}: {done}."),
+                            Err(e) => format!("{name}: falha: {e}"),
+                        });
+                        gui.load_features(ctx);
+                    })
+                });
+            }
             Pending::Purge(id) => {
                 if let Ok(root) = &self.root {
                     if let Err(e) = remove::purge(root, &id) {
@@ -398,6 +431,109 @@ impl Gui {
                     self.backups = remove::list_backups(root);
                 }
             }
+        }
+    }
+
+    fn switch_tab(&mut self, tab: Tab) {
+        if tab == self.tab {
+            return;
+        }
+        // Seleção e busca de uma categoria não valem na outra.
+        if matches!(tab, Tab::Apps | Tab::Store) {
+            self.selected = None;
+            self.blockers.clear();
+        }
+        if (tab == Tab::Features) != (self.tab == Tab::Features) {
+            self.filter.clear();
+        }
+        self.tab = tab;
+        if tab.is_category() {
+            self.category = tab;
+        }
+        if let (Tab::Backups, Ok(root)) = (tab, &self.root) {
+            self.backups = remove::list_backups(root);
+        }
+    }
+
+    fn load_features(&mut self, ctx: &egui::Context) {
+        self.work(ctx, "Consultando os recursos do Windows…", || {
+            let result = features::list();
+            Box::new(move |gui, _| match result {
+                Ok(list) => gui.features = Some(list),
+                Err(e) => {
+                    gui.features = Some(Vec::new());
+                    gui.log.push(format!("Recursos não listados: {e}"));
+                }
+            })
+        });
+    }
+
+    fn features_tab(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        ui.horizontal(|ui| {
+            let by = ui.label("Buscar:");
+            ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text("nome do recurso")).labelled_by(by.id);
+            if ui.button("Atualizar").clicked() {
+                self.load_features(&ctx);
+            }
+        });
+        let Some(list) = &self.features else { return };
+        let query = self.filter.trim().to_lowercase();
+        let shown: Vec<&Feature> = list
+            .iter()
+            .filter(|f| f.caption.to_lowercase().contains(&query) || f.name.to_lowercase().contains(&query))
+            .collect();
+        let enabled = shown.iter().filter(|f| f.state == State::Enabled).count();
+        ui.label(format!("{} recursos, {enabled} ativados", shown.len()));
+        let mut asked = None;
+        egui::ScrollArea::horizontal().auto_shrink(false).show(ui, |ui| {
+            let height = ui.available_height();
+            TableBuilder::new(ui)
+                .striped(true)
+                .resizable(true)
+                .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
+                .max_scroll_height(height)
+                .column(Column::initial(420.0).at_least(120.0).clip(true))
+                .column(Column::initial(330.0).at_least(80.0).clip(true))
+                .column(Column::initial(90.0))
+                .column(Column::initial(100.0))
+                .header(22.0, |mut header| {
+                    for title in ["Recurso", "Identificador", "Estado", "Ação"] {
+                        header.col(|ui| {
+                            ui.strong(title);
+                        });
+                    }
+                })
+                .body(|body| {
+                    body.rows(24.0, shown.len(), |mut row| {
+                        let feature = shown[row.index()];
+                        for text in [feature.caption.as_str(), &feature.name, feature.state.label()] {
+                            row.col(|ui| {
+                                ui.label(text);
+                            });
+                        }
+                        row.col(|ui| {
+                            let button = match feature.state {
+                                State::Enabled => Some(("Desativar", false)),
+                                State::Disabled => Some(("Ativar", true)),
+                                State::Absent => None,
+                            };
+                            if let Some((label, enable)) = button
+                                && ui.button(label).clicked()
+                            {
+                                asked = Some((feature.caption.clone(), feature.name.clone(), enable));
+                            }
+                        });
+                    });
+                });
+        });
+        if let Some((caption, name, enable)) = asked {
+            let text = if enable {
+                format!("Ativar o recurso \"{caption}\"?")
+            } else {
+                format!("Desativar o recurso \"{caption}\"? Outros programas podem depender dele, inclusive este app. Dá para reativar depois nesta aba.")
+            };
+            self.confirm = Some((text, Pending::Feature { name, enable }));
         }
     }
 
@@ -509,8 +645,13 @@ impl Gui {
     }
 
     fn table(&mut self, ui: &mut egui::Ui) {
-        let shown: Vec<&App> = self.apps.iter().filter(|a| a.matches(self.field, &self.filter)).collect();
-        ui.label(format!("{} programas", shown.len()));
+        let store = self.tab == Tab::Store;
+        let shown: Vec<&App> = self
+            .apps
+            .iter()
+            .filter(|a| (a.source == Source::Store) == store && a.matches(self.field, &self.filter))
+            .collect();
+        ui.label(format!("{} {}", shown.len(), if store { "apps da Store" } else { "programas" }));
         let mut clicked = None;
         egui::ScrollArea::horizontal().auto_shrink(false).show(ui, |ui| {
             let height = ui.available_height();
@@ -606,7 +747,7 @@ impl Gui {
             return;
         }
         let Some(Leftovers { app, items, .. }) = &mut self.leftovers else {
-            ui.label("Nenhuma varredura. Escolha um programa em \"Programas\".");
+            ui.label("Nenhuma varredura. Escolha um programa em \"App\".");
             return;
         };
         ui.heading(format!("Resíduos de {}", app.name));
@@ -772,16 +913,19 @@ impl eframe::App for Gui {
             update(self, &ctx);
         }
         self.poll_background(&ctx);
+        if self.tab == Tab::Features && self.features.is_none() && self.busy.is_none() {
+            self.load_features(&ctx);
+        }
         let idle = self.busy.is_none();
 
         egui::Panel::top("topo").show(ui, |ui| {
             ui.horizontal(|ui| {
-                for (tab, name) in [(Tab::Apps, "Programas"), (Tab::Leftovers, "Resíduos"), (Tab::Backups, "Backups"), (Tab::Monitor, "Monitor")] {
+                if ui.selectable_label(self.tab.is_category(), "App").clicked() {
+                    self.switch_tab(self.category);
+                }
+                for (tab, name) in [(Tab::Leftovers, "Resíduos"), (Tab::Backups, "Backups"), (Tab::Monitor, "Monitor")] {
                     if ui.selectable_label(self.tab == tab, name).clicked() {
-                        self.tab = tab;
-                        if let (Tab::Backups, Ok(root)) = (tab, &self.root) {
-                            self.backups = remove::list_backups(root);
-                        }
+                        self.switch_tab(tab);
                     }
                 }
                 if let Some((label, _)) = &self.busy {
@@ -789,6 +933,20 @@ impl eframe::App for Gui {
                     ui.label(label);
                 }
             });
+            if self.tab.is_category() {
+                ui.horizontal(|ui| {
+                    ui.weak("App ›");
+                    for (tab, name) in [
+                        (Tab::Apps, "Normais"),
+                        (Tab::Store, "Microsoft Store"),
+                        (Tab::Features, "Recursos do Windows"),
+                    ] {
+                        if ui.selectable_label(self.tab == tab, name).clicked() {
+                            self.switch_tab(tab);
+                        }
+                    }
+                });
+            }
             if !sys::is_admin() {
                 ui.colored_label(ui.visuals().warn_fg_color, "Sem privilégios de administrador: várias operações vão falhar.");
             }
@@ -808,7 +966,8 @@ impl eframe::App for Gui {
 
         egui::CentralPanel::default().show(ui, |ui| {
             ui.add_enabled_ui(idle && self.confirm.is_none(), |ui| match self.tab {
-                Tab::Apps => self.apps_tab(ui),
+                Tab::Apps | Tab::Store => self.apps_tab(ui),
+                Tab::Features => self.features_tab(ui),
                 Tab::Leftovers => self.leftovers_tab(ui),
                 Tab::Backups => self.backups_tab(ui),
                 Tab::Monitor => self.monitor_tab(ui),

@@ -53,22 +53,22 @@ Até 2026-12-23 (versão 0.2.0). O detalhe de cada item está no `git log`.
 
 | Área | O que existe | Commits |
 |---|---|---|
-| Inventário | clássicos, MSI e Store; ícone, tamanho, versão, plataforma, empresa, site, comentário, data; busca por campo | `590ec67`, `c20e054` |
-| Remoção | proteção central, quarentena com restauração, ponto de restauração | `20965ca` |
-| Desinstalação | desinstalador oficial, varredura de resíduos, prévia sem remover, remoção forçada | `c03afef`, `c20e054` |
-| Bloqueios | processos, serviços, inicialização; reiniciar e tentar de novo | `0267c61` |
-| Monitor | antes/depois de instalar; "Instalação Monitorada" no Explorer; escolha do instalador | `6c0e4d2`, `c20e054` |
-| Agentes | servidor MCP, somente leitura por padrão, aprovação da pessoa | `6c961f6` |
-| Janela | abas e sub-abas; recursos do Windows (ativar/desativar); confirmação Sim/Não | `9d616d1`, `97a4679`, `5eadfe6` |
-| Desenho | tema claro/escuro, painel de detalhes, ordenação, estados vazios, foco visível, espaçamento | `5a19c34`, `cda70e0`, `25272f7` |
-| Uso | menu de botão direito na lista; aviso central enquanto trabalha | `7ad38f5`, `d76322c` |
-| Proteção | produtos da Microsoft não removíveis bloqueados; Edge sem entrada duplicada | `a742560`, `c419d69` |
-| Risco | baixo/médio/alto; grupo "Preservar" para projetos e pastas vizinhas | `d0acf59`, `43810ae` |
-| Sobras | chaves de fabricante, protocolos, tipos de arquivo, menus de contexto, CLSID, variáveis de ambiente e trechos do `PATH` | `907c2cd`, `68b2ff8`, `4163295`, `fbe04eb` |
-| Backup "Nenhum" | padrão da janela; apaga de vez, com aviso na tela, no botão e na confirmação | `dcb0f70` |
-| Marcar todos | marca todos os resíduos, menos o grupo "Preservar" e pastas que o contêm | `9201d52` |
+| Inventário | clássicos, MSI e Store; ícone, tamanho, versão, plataforma, empresa, site, comentário, data; busca por campo | `99e137f`, `0afbb36` |
+| Remoção | proteção central, quarentena com restauração, ponto de restauração | `d5355cb` |
+| Desinstalação | desinstalador oficial, varredura de resíduos, prévia sem remover, remoção forçada | `73d13b2`, `0afbb36` |
+| Bloqueios | processos, serviços, inicialização; reiniciar e tentar de novo | `3750256` |
+| Monitor | antes/depois de instalar; "Instalação Monitorada" no Explorer; escolha do instalador | `b3a1102`, `0afbb36` |
+| Agentes | servidor MCP, somente leitura por padrão, aprovação da pessoa | `33a720c` |
+| Janela | abas e sub-abas; recursos do Windows (ativar/desativar); confirmação Sim/Não | `acba9ad`, `f32850c`, `bcdc7c8` |
+| Desenho | tema claro/escuro, painel de detalhes, ordenação, estados vazios, foco visível, espaçamento | `fe85b35`, `715241e`, `7e8a907` |
+| Uso | menu de botão direito na lista; aviso central enquanto trabalha | `a265e91`, `f1e7681` |
+| Proteção | produtos da Microsoft não removíveis bloqueados; Edge sem entrada duplicada | `17b2d21`, `a3cdbf3` |
+| Risco | baixo/médio/alto; grupo "Preservar" para projetos e pastas vizinhas | `d4dcdb6`, `d3eca7f` |
+| Sobras | chaves de fabricante, protocolos, tipos de arquivo, menus de contexto, CLSID, variáveis de ambiente e trechos do `PATH` | `280a2ac`, `02d7f82`, `2aea0a3`, `64bd387` |
+| Backup "Nenhum" | padrão da janela; apaga de vez, com aviso na tela, no botão e na confirmação | `fde62d6` |
+| Marcar todos | marca todos os resíduos, menos o grupo "Preservar" e pastas que o contêm | `04746e4` |
 | Espaço | tamanho de cada arquivo ou pasta, medido em segundo plano, e total dos marcados | 2026-12-23 |
-| Último uso | estimativa por UserAssist, Prefetch e processos abertos; filtro, coluna e detalhe | `c5b72b5`, 2026-12-23 |
+| Último uso | estimativa por UserAssist, Prefetch e processos abertos; filtro, coluna e detalhe | `4905034`, 2026-12-23 |
 | Configurações | gravadas em `dados\config.json`; quarentena em outro disco, tarefa de início, tema, backup padrão | 0.2.0 |
 | Bandeja | fechar/minimizar para a bandeja; uma instância só (a segunda abertura mostra a primeira) | 0.2.0 |
 | Sobre | versão, autor, licença, repositório e pasta de dados (vêm do `Cargo.toml`) | 0.1.0 |

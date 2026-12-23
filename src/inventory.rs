@@ -213,7 +213,7 @@ fn parse_date(text: &str) -> Option<String> {
 }
 
 /// Data civil (UTC) de um instante, pelo algoritmo de Howard Hinnant.
-fn date_of(time: SystemTime) -> Option<String> {
+pub fn date_of(time: SystemTime) -> Option<String> {
     let z = i64::try_from(time.duration_since(UNIX_EPOCH).ok()?.as_secs() / 86_400).ok()? + 719_468;
     let era = z / 146_097;
     let doe = z - era * 146_097;

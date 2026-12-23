@@ -12,3 +12,4 @@ pub mod scan;
 pub mod shell;
 pub mod sys;
 pub mod uninstall;
+pub mod usage;

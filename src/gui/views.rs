@@ -1,0 +1,668 @@
+//! As telas. Só desenham e disparam as ações definidas em `gui.rs`.
+use super::theme::{self, badge, card, danger, empty_state, primary, title};
+use super::{Gui, Leftovers, Pending, SortBy, Tab, size_text, sort_apps, web_url};
+use eframe::egui::{self, RichText, vec2};
+use egui_extras::{Column, TableBuilder};
+use limpatotal::blockers::Action;
+use limpatotal::features::{Feature, State};
+use limpatotal::inventory::{App, Field, Source};
+use limpatotal::remove::{self, Backup, Target};
+use limpatotal::scan::{Confidence, Residue};
+use limpatotal::{monitor, shell, sys};
+
+const ROW: f32 = 34.0;
+
+/// Campo de busca com ícone; Ctrl+F leva o cursor até ele.
+fn search_box(ui: &mut egui::Ui, text: &mut String, hint: &str) {
+    let by = ui.label(theme::icon(theme::SEARCH, 15.0).weak());
+    let width = (ui.available_width() - 330.0).clamp(160.0, 420.0);
+    let field = ui
+        .add(egui::TextEdit::singleline(text).hint_text(hint).desired_width(width).margin(vec2(10.0, 6.0)))
+        .labelled_by(by.id)
+        .on_hover_text("Ctrl+F");
+    if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F)) {
+        field.request_focus();
+    }
+    if !text.is_empty() && ui.button("Limpar").clicked() {
+        text.clear();
+    }
+}
+
+fn type_name(source: &Source) -> &'static str {
+    match source {
+        Source::Win32 => "Programa clássico",
+        Source::Msi => "Instalador MSI",
+        Source::Store => "Microsoft Store",
+    }
+}
+
+/// Lugar do ícone que falta: a inicial do nome.
+fn placeholder(ui: &mut egui::Ui, name: &str, size: f32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(size, size), egui::Sense::hover());
+    let p = theme::palette(ui.visuals().dark_mode);
+    ui.painter().rect_filled(rect, 5.0, p.accent.gamma_multiply(0.35));
+    let initial = name.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().to_string()).unwrap_or_default();
+    let font = egui::FontId::proportional(size * 0.58);
+    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, initial, font, ui.visuals().strong_text_color());
+}
+
+/// Cabeçalho de tabela; devolve `true` quando pedem para ordenar por ele.
+fn header(ui: &mut egui::Ui, text: &str, sort: Option<bool>) -> bool {
+    let mark = match sort {
+        Some(true) => " ↓",
+        Some(false) => " ↑",
+        None => "",
+    };
+    ui.add(egui::Button::new(title(format!("{text}{mark}")).weak()).frame_when_inactive(false))
+        .on_hover_text("Ordenar por esta coluna")
+        .clicked()
+}
+
+impl Gui {
+    pub(super) fn apps_tab(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        ui.horizontal(|ui| {
+            search_box(ui, &mut self.filter, "Procurar um programa");
+            let by = ui.label(RichText::new("Buscar por").weak());
+            egui::ComboBox::from_id_salt("campo")
+                .selected_text(self.field.label())
+                .show_ui(ui, |ui| {
+                    for field in Field::ALL {
+                        ui.selectable_value(&mut self.field, field, field.label());
+                    }
+                })
+                .response
+                .labelled_by(by.id);
+            if ui.button("Atualizar").clicked() {
+                self.reload(&ctx);
+            }
+        });
+
+        if let Some(app) = self.selected_app() {
+            egui::Panel::right("detalhes").resizable(true).default_size(330.0).size_range(280.0..=460.0).show(ui, |ui| {
+                egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| self.details(ui, &app));
+            });
+        }
+        self.table(ui);
+    }
+
+    fn details(&mut self, ui: &mut egui::Ui, app: &App) {
+        let ctx = ui.ctx().clone();
+        ui.horizontal(|ui| {
+            match self.icons.get(&app.id) {
+                Some(icon) => {
+                    ui.add(egui::Image::new(icon).fit_to_exact_size(vec2(44.0, 44.0)));
+                }
+                None => placeholder(ui, &app.name, 44.0),
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                if ui.button("Fechar detalhes").clicked() {
+                    self.selected = None;
+                    self.blockers.clear();
+                }
+            });
+        });
+        ui.add(egui::Label::new(RichText::new(&app.name).heading()).wrap());
+        if !app.publisher.is_empty() {
+            ui.label(RichText::new(&app.publisher).weak());
+        }
+        ui.add_space(4.0);
+
+        let width = ui.available_width();
+        if danger(ui, "Desinstalar", width).clicked() {
+            self.confirm_uninstall(app.clone());
+        }
+        if ui
+            .add(egui::Button::new("Ver resíduos (sem remover)").min_size(vec2(width, 32.0)))
+            .on_hover_text("Mostra o que sobraria. Nada é apagado.")
+            .clicked()
+        {
+            self.preview(&ctx, app.clone());
+        }
+        ui.add_space(6.0);
+
+        // Botão comum em vez de cabeçalho recolhível: assim leitores de tela conseguem acioná-lo.
+        let open = self.show_trouble || !self.blockers.is_empty();
+        let mark = if open { "▾" } else { "▸" };
+        let toggle = egui::Button::new(title(format!("{mark} Problemas para desinstalar?"))).frame_when_inactive(false);
+        if ui.add(toggle).clicked() {
+            self.show_trouble = !open;
+        }
+        if open {
+            if ui.button("O que está bloqueando?").clicked() {
+                self.check_blockers(&ctx, app.clone());
+            }
+            if ui.button("Reiniciar e tentar de novo").clicked() {
+                let text = "Reiniciar o computador em 30 s e reabrir o LimpaTotal no próximo logon? Salve seu trabalho antes.";
+                self.confirm = Some((text.into(), Pending::Reboot(app.id.clone())));
+            }
+            if app.source != Source::Store
+                && ui.button("Remoção forçada").on_hover_text("Para desinstaladores quebrados").clicked()
+            {
+                let text = format!(
+                    "Pular o desinstalador e procurar os restos de \"{}\"? Use quando ele está quebrado. O risco de falso positivo é maior: revise cada item.",
+                    app.name
+                );
+                self.confirm = Some((text, Pending::Forced(app.clone())));
+            }
+            for blocker in self.blockers.clone() {
+                card(ui, |ui| {
+                    ui.add(egui::Label::new(&blocker.description).wrap());
+                    ui.add(egui::Label::new(RichText::new(&blocker.suggestion).weak()).wrap());
+                    ui.horizontal_wrapped(|ui| match &blocker.action {
+                        Action::Process { .. } => {
+                            if ui.button("Fechar").clicked() {
+                                let text = format!("Pedir ao programa que feche? {}", blocker.description);
+                                self.confirm = Some((text, Pending::Resolve(blocker.action.clone())));
+                            }
+                            if ui.button("Encerrar à força").clicked() {
+                                let text = "Encerrar o processo sem salvar? Trabalho não salvo será perdido.";
+                                self.confirm = Some((text.into(), Pending::Kill(blocker.action.clone())));
+                            }
+                        }
+                        Action::Startup(_) => {
+                            if ui.button("Desativar (pode ser desfeito em Backups)").clicked() {
+                                let text = format!("Desativar? {}", blocker.description);
+                                self.confirm = Some((text, Pending::Resolve(blocker.action.clone())));
+                            }
+                        }
+                        Action::None => {}
+                    });
+                });
+            }
+        }
+        ui.add_space(6.0);
+
+        let estimated = if app.date_estimated && !app.install_date.is_empty() { " (estimada)" } else { "" };
+        let location = app.location.as_ref().map(|l| l.display().to_string()).unwrap_or_default();
+        card(ui, |ui| {
+            for (label, value) in [
+                ("Versão", app.version.clone()),
+                ("Tamanho", self.size_of(app)),
+                ("Plataforma", app.platform.clone()),
+                ("Instalado em", format!("{}{estimated}", app.date_br())),
+                ("Tipo", type_name(&app.source).to_string()),
+                ("Pasta", location),
+                ("Comentário", app.comment.clone()),
+            ] {
+                if value.trim().is_empty() {
+                    continue;
+                }
+                ui.label(RichText::new(label).small().weak());
+                ui.add(egui::Label::new(value).wrap());
+            }
+            if !app.website.is_empty() {
+                ui.label(RichText::new("Site").small().weak());
+                if !web_url(&app.website) {
+                    ui.add(egui::Label::new(&app.website).wrap());
+                } else if ui.link(&app.website).clicked() {
+                    let mut explorer = std::process::Command::new(sys::windir().join("explorer.exe"));
+                    if let Err(e) = explorer.arg(&app.website).spawn() {
+                        self.log.push(format!("Não abriu o site: {e}"));
+                    }
+                }
+            }
+        });
+    }
+
+    fn table(&mut self, ui: &mut egui::Ui) {
+        let store = self.tab == Tab::Store;
+        let mut shown: Vec<&App> = self
+            .apps
+            .iter()
+            .filter(|a| (a.source == Source::Store) == store && a.matches(self.field, &self.filter))
+            .collect();
+        if shown.is_empty() {
+            if self.apps.is_empty() && self.busy.is_some() {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(48.0);
+                    ui.spinner();
+                    ui.label("Listando os programas instalados…");
+                });
+            } else if self.filter.trim().is_empty() {
+                empty_state(ui, theme::PACKAGE, "Nenhum programa aqui", "Use \"Atualizar\" para listar de novo.");
+            } else {
+                empty_state(ui, theme::SEARCH, "Nada encontrado", "Tente outro texto ou mude o campo em \"Buscar por\".");
+            }
+            return;
+        }
+        let total: u64 = shown.iter().filter_map(|a| self.size_kb(a)).sum();
+        let (by, descending) = self.sort;
+        sort_apps(&mut shown, by, descending, |a| self.size_kb(a));
+        let noun = if store { "apps da Store" } else { "programas" };
+        ui.label(RichText::new(format!("{} {noun} · {} ocupados", shown.len(), size_text(total))).weak());
+
+        // Com o painel aberto, o que ele já mostra sai da tabela.
+        let compact = self.selected_app().is_some();
+        let mut columns: Vec<(&str, f32, Option<SortBy>)> = vec![
+            ("Nome", 260.0, Some(SortBy::Name)),
+            ("Versão", 100.0, None),
+            ("Empresa", 160.0, Some(SortBy::Publisher)),
+            ("Tamanho", 112.0, Some(SortBy::Size)),
+            ("Instalado em", 110.0, Some(SortBy::Date)),
+        ];
+        if !compact {
+            columns.extend([("Plataforma", 80.0, None), ("Site", 150.0, None), ("Comentário", 160.0, None)]);
+        }
+
+        let mut clicked = None;
+        let mut sort_by = None;
+        egui::ScrollArea::horizontal().auto_shrink(false).show(ui, |ui| {
+            let height = ui.available_height();
+            // Rótulos não selecionáveis, para o clique chegar à linha.
+            ui.style_mut().interaction.selectable_labels = false;
+            let mut table = TableBuilder::new(ui)
+                .id_salt(compact)
+                .striped(true)
+                .resizable(true)
+                .sense(egui::Sense::click())
+                .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
+                .max_scroll_height(height)
+                .column(Column::exact(30.0));
+            for (index, (_, width, _)) in columns.iter().enumerate() {
+                let column = if index + 1 == columns.len() { Column::remainder() } else { Column::initial(*width) };
+                table = table.column(column.at_least(60.0).clip(true));
+            }
+            table
+                .header(30.0, |mut row| {
+                    row.col(|_| {});
+                    for &(text, _, key) in &columns {
+                        row.col(|ui| match key {
+                            Some(key) => {
+                                if header(ui, text, (by == key).then_some(descending)) {
+                                    sort_by = Some(key);
+                                }
+                            }
+                            None => {
+                                ui.label(title(text).weak());
+                            }
+                        });
+                    }
+                })
+                .body(|body| {
+                    body.rows(ROW, shown.len(), |mut row| {
+                        let app = shown[row.index()];
+                        let selected = self.selected.as_ref() == Some(&app.id);
+                        row.set_selected(selected);
+                        row.col(|ui| match self.icons.get(&app.id) {
+                            Some(icon) => {
+                                ui.add(egui::Image::new(icon).fit_to_exact_size(vec2(22.0, 22.0)));
+                            }
+                            None => placeholder(ui, &app.name, 22.0),
+                        });
+                        // O nome é um item selecionável: acessível por teclado e leitor de tela.
+                        row.col(|ui| {
+                            let name = egui::Button::selectable(selected, &app.name).frame_when_inactive(false);
+                            if ui.add(name).clicked() {
+                                clicked = Some(app.id.clone());
+                            }
+                        });
+                        for &(column, ..) in columns.iter().skip(1) {
+                            let mut date = app.date_br();
+                            if app.date_estimated && !date.is_empty() {
+                                date.insert(0, '~');
+                            }
+                            let size = self.size_of(app);
+                            let (text, approximate) = match column {
+                                "Versão" => (app.version.clone(), None),
+                                "Empresa" => (app.publisher.clone(), None),
+                                "Tamanho" => (size, Some("~ medido na pasta, não declarado pelo programa")),
+                                "Instalado em" => (date, Some("~ data estimada")),
+                                "Plataforma" => (app.platform.clone(), Some("~ deduzida do registro")),
+                                "Site" => (app.website.clone(), None),
+                                _ => (app.comment.clone(), None),
+                            };
+                            row.col(|ui| {
+                                let tip = approximate.filter(|_| text.starts_with('~'));
+                                let label = ui.label(text);
+                                if let Some(tip) = tip {
+                                    label.on_hover_text(tip);
+                                }
+                            });
+                        }
+                        if row.response().clicked() {
+                            clicked = Some(app.id.clone());
+                        }
+                    });
+                });
+        });
+        if let Some(key) = sort_by {
+            // Tamanho e data começam pelo maior e pelo mais recente.
+            let start_descending = matches!(key, SortBy::Size | SortBy::Date);
+            self.sort = (key, if by == key { !descending } else { start_descending });
+        }
+        if let Some(id) = clicked {
+            self.selected = Some(id);
+            self.blockers.clear();
+        }
+    }
+
+    pub(super) fn features_tab(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        ui.horizontal(|ui| {
+            search_box(ui, &mut self.filter, "Procurar um recurso");
+            if ui.button("Atualizar").clicked() {
+                self.load_features(&ctx);
+            }
+        });
+        let Some(list) = &self.features else { return };
+        let query = self.filter.trim().to_lowercase();
+        let shown: Vec<&Feature> = list
+            .iter()
+            .filter(|f| f.caption.to_lowercase().contains(&query) || f.name.to_lowercase().contains(&query))
+            .collect();
+        if shown.is_empty() {
+            empty_state(ui, theme::SEARCH, "Nenhum recurso", "Tente outro texto ou use \"Atualizar\".");
+            return;
+        }
+        let enabled = shown.iter().filter(|f| f.state == State::Enabled).count();
+        ui.label(RichText::new(format!("{} recursos · {enabled} ativados", shown.len())).weak());
+        let mut asked = None;
+        let good = theme::palette(ui.visuals().dark_mode).good;
+        egui::ScrollArea::horizontal().auto_shrink(false).show(ui, |ui| {
+            let height = ui.available_height();
+            TableBuilder::new(ui)
+                .striped(true)
+                .resizable(true)
+                .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
+                .max_scroll_height(height)
+                .column(Column::initial(390.0).at_least(120.0).clip(true))
+                .column(Column::initial(110.0))
+                .column(Column::initial(100.0))
+                .column(Column::remainder().at_least(100.0).clip(true))
+                .header(30.0, |mut header| {
+                    for text in ["Recurso", "Estado", "Ação", "Identificador"] {
+                        header.col(|ui| {
+                            ui.label(title(text).weak());
+                        });
+                    }
+                })
+                .body(|body| {
+                    body.rows(ROW + 2.0, shown.len(), |mut row| {
+                        let feature = shown[row.index()];
+                        row.col(|ui| {
+                            ui.label(&feature.caption);
+                        });
+                        row.col(|ui| {
+                            let color = if feature.state == State::Enabled { good } else { ui.visuals().weak_text_color() };
+                            ui.label(RichText::new(feature.state.label()).color(color));
+                        });
+                        row.col(|ui| {
+                            let button = match feature.state {
+                                State::Enabled => Some(("Desativar", false)),
+                                State::Disabled => Some(("Ativar", true)),
+                                State::Absent => None,
+                            };
+                            if let Some((label, enable)) = button
+                                && ui.button(label).clicked()
+                            {
+                                asked = Some((feature.caption.clone(), feature.name.clone(), enable));
+                            }
+                        });
+                        row.col(|ui| {
+                            ui.label(RichText::new(&feature.name).weak());
+                        });
+                    });
+                });
+        });
+        if let Some((caption, name, enable)) = asked {
+            let text = if enable {
+                format!("Ativar o recurso \"{caption}\"?")
+            } else {
+                format!("Desativar o recurso \"{caption}\"? Outros programas podem depender dele, inclusive este app. Dá para reativar depois nesta aba.")
+            };
+            self.confirm = Some((text, Pending::Feature { name, enable }));
+        }
+    }
+
+    pub(super) fn leftovers_tab(&mut self, ui: &mut egui::Ui) {
+        let Some(Leftovers { app, items, preview }) = &mut self.leftovers else {
+            empty_state(ui, theme::CLEAN, "Nenhuma varredura ainda", "Escolha um programa e desinstale ou veja os resíduos.");
+            ui.vertical_centered(|ui| {
+                if primary(ui, "Ir para os programas", 200.0).clicked() {
+                    self.switch_tab(self.category);
+                }
+            });
+            return;
+        };
+        let preview = *preview;
+        let p = theme::palette(ui.visuals().dark_mode);
+        if preview {
+            let mut uninstall = None;
+            card(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    badge(ui, "SOMENTE LEITURA", p.warn);
+                    ui.label(RichText::new(format!("Prévia de {}", app.name)).heading());
+                });
+                ui.label("O programa continua instalado; nada pode ser removido por esta tela.");
+                if danger(ui, "Desinstalar agora", 180.0).clicked() {
+                    uninstall = Some(app.clone());
+                }
+            });
+            residue_list(ui, items, false);
+            if let Some(app) = uninstall {
+                self.confirm_uninstall(app);
+            }
+            return;
+        }
+
+        ui.label(RichText::new(format!("Resíduos de {}", app.name)).heading());
+        ui.label(RichText::new("Só os itens marcados serão removidos. Dados pessoais e itens duvidosos vêm desmarcados.").weak());
+
+        // A barra de ação fica sempre à vista, abaixo da lista.
+        let count = items.iter().filter(|i| i.1).count();
+        let personal = items.iter().filter(|i| i.1 && i.0.user_data).count();
+        egui::Panel::bottom("acoes").show(ui, |ui| {
+            ui.add_space(8.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(title("Antes de remover, guardar em:"));
+                ui.radio_value(&mut self.backup, Backup::Quarantine, "Quarentena do LimpaTotal");
+                ui.radio_value(&mut self.backup, Backup::RestorePoint, "Ponto de restauração do Windows");
+                ui.radio_value(&mut self.backup, Backup::Both, "Os dois");
+            });
+            if self.backup == Backup::RestorePoint {
+                ui.colored_label(
+                    p.warn,
+                    "O ponto de restauração não recupera documentos nem dados em AppData: os arquivos serão apagados de vez.",
+                );
+            }
+            ui.horizontal(|ui| {
+                if ui.button("Marcar recomendados").clicked() {
+                    items.iter_mut().for_each(|i| i.1 = i.0.preselected());
+                }
+                if ui.button("Desmarcar todos").clicked() {
+                    items.iter_mut().for_each(|i| i.1 = false);
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let text = format!("Remover {count} itens");
+                    if ui.add_enabled_ui(count > 0, |ui| danger(ui, &text, 180.0)).inner.clicked() {
+                        let mut text = format!("Remover {count} itens de \"{}\"?", app.name);
+                        if personal > 0 {
+                            text.push_str(&format!(" {personal} deles podem conter dados pessoais."));
+                        }
+                        if self.backup == Backup::RestorePoint {
+                            text.push_str(" Os arquivos NÃO poderão ser recuperados pela quarentena.");
+                        }
+                        self.confirm = Some((text, Pending::Remove));
+                    }
+                });
+            });
+        });
+        residue_list(ui, items, true);
+    }
+
+    pub(super) fn backups_tab(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let Ok(root) = self.root.clone() else { return };
+        ui.label(RichText::new("Backups").heading());
+        ui.label(RichText::new("Sessões de quarentena. Restaurar não sobrescreve o que já existe.").weak());
+        if self.backups.is_empty() {
+            empty_state(ui, theme::HISTORY, "Nenhum backup", "O que for removido com quarentena aparece aqui.");
+        }
+        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            for (id, label, count) in self.backups.clone() {
+                card(ui, |ui| {
+                    ui.add(egui::Label::new(title(&label)).wrap());
+                    let noun = if count == 1 { "item" } else { "itens" };
+                    ui.label(RichText::new(format!("{count} {noun}")).weak());
+                    ui.horizontal(|ui| {
+                        if primary(ui, "Restaurar", 110.0).clicked() {
+                            let (root, id) = (root.clone(), id.clone());
+                            self.work(&ctx, "Restaurando…", move || {
+                                let result = remove::restore(&root, &id);
+                                Box::new(move |gui, ctx| {
+                                    match result {
+                                        Ok(log) => gui.log.extend(log),
+                                        Err(e) => gui.log.push(e),
+                                    }
+                                    gui.reload(ctx);
+                                })
+                            });
+                        }
+                        if ui.button("Excluir definitivamente").clicked() {
+                            let text = format!("Apagar de vez o backup \"{label}\"? Não será possível restaurar.");
+                            self.confirm = Some((text, Pending::Purge(id.clone())));
+                        }
+                    });
+                });
+            }
+        });
+    }
+
+    pub(super) fn monitor_tab(&mut self, ui: &mut egui::Ui) {
+        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| self.monitor_cards(ui));
+    }
+
+    fn monitor_cards(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let Ok(root) = self.root.clone() else { return };
+        ui.label(RichText::new("Instalação monitorada").heading());
+        ui.label("Monitore uma instalação para saber o que ela criou. A desinstalação fica mais precisa.");
+        ui.label(RichText::new("Feche outros programas antes: o que eles criarem no período também aparece (desmarcado).").weak());
+
+        let running = monitor::running(&root);
+        if running {
+            let p = theme::palette(ui.visuals().dark_mode);
+            card(ui, |ui| {
+                ui.horizontal(|ui| {
+                    badge(ui, "EM ANDAMENTO", p.warn);
+                    if self.monitor_job.is_some() {
+                        ui.spinner();
+                        ui.label("Aguardando a instalação terminar…");
+                    }
+                });
+                ui.label("Se o monitoramento não terminar sozinho, conclua depois de instalar.");
+                let label = ui.label("Nome do programa (opcional):");
+                ui.text_edit_singleline(&mut self.monitor_name).labelled_by(label.id);
+                ui.horizontal(|ui| {
+                    if primary(ui, "Concluir agora", 130.0).clicked() {
+                        let (root, name) = (root.clone(), self.monitor_name.clone());
+                        self.work(&ctx, "Comparando…", move || {
+                            let result = monitor::finish(&root, &name);
+                            Box::new(move |gui, ctx| match result {
+                                Ok((name, created)) => {
+                                    // Para de esperar o instalador, que pode ter deixado o app aberto.
+                                    gui.monitor_job = None;
+                                    gui.log.push(format!("{name}: {} itens criados foram registrados.", created.len()));
+                                    gui.reload(ctx);
+                                }
+                                Err(e) => gui.log.push(e),
+                            })
+                        });
+                    }
+                    if ui.button("Descartar").clicked() {
+                        let text = "Descartar o monitoramento em andamento? O que foi registrado será perdido.";
+                        self.confirm = Some((text.into(), Pending::DiscardMonitor));
+                    }
+                });
+            });
+        }
+
+        card(ui, |ui| {
+            ui.label(title("Escolher um instalador"));
+            ui.label(RichText::new("O LimpaTotal executa o arquivo e registra o que for criado.").weak());
+            let idle = self.monitor_job.is_none() && !running;
+            let button = ui.add_enabled_ui(idle, |ui| primary(ui, "Selecionar instalador e monitorar…", 280.0));
+            if button.inner.clicked() {
+                self.monitor_installer(&ctx, None);
+            }
+            // O seletor de arquivo ainda está aberto.
+            if self.monitor_job.is_some() && !running {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label("Aguardando o instalador…");
+                });
+            }
+        });
+
+        card(ui, |ui| {
+            ui.label(title("Pelo menu de contexto do Explorer"));
+            ui.label(RichText::new("Botão direito num .exe ou .msi e \"Instalação Monitorada\".").weak());
+            let Ok(exe) = std::env::current_exe() else { return };
+            let p = theme::palette(ui.visuals().dark_mode);
+            let (status, color, button, enable) = match shell::state(&exe) {
+                shell::State::Off => ("Desativado", ui.visuals().weak_text_color(), "Ativar \"Instalação Monitorada\"", true),
+                shell::State::On => ("Ativado para .exe e .msi", p.good, "Desativar", false),
+                shell::State::Stale => ("Aponta para outra cópia do LimpaTotal", p.warn, "Atualizar para esta cópia", true),
+            };
+            badge(ui, status, color);
+            if ui.button(button).clicked()
+                && let Err(e) = shell::set_enabled(&exe, enable)
+            {
+                self.log.push(e);
+            }
+            ui.label(RichText::new("No Windows 11 a opção fica em \"Mostrar mais opções\" (ou Shift+F10).").small().weak());
+        });
+    }
+}
+
+/// Resíduos agrupados por tipo. Na prévia (`editable` falso) não há o que marcar.
+fn residue_list(ui: &mut egui::Ui, items: &mut [(Residue, bool)], editable: bool) {
+    if items.is_empty() {
+        empty_state(ui, theme::CLEAN, "Nenhum resíduo encontrado", "Não há nada para limpar.");
+        return;
+    }
+    let p = theme::palette(ui.visuals().dark_mode);
+    egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+        for (group, heading) in ["Arquivos e pastas", "Registro do Windows", "Serviços", "Tarefas agendadas"].iter().enumerate() {
+            let of_group = |r: &Residue| {
+                group == match r.target {
+                    Target::Path(_) => 0,
+                    Target::Key(_) | Target::Value { .. } => 1,
+                    Target::Service(_) => 2,
+                    Target::Task(_) => 3,
+                }
+            };
+            let count = items.iter().filter(|i| of_group(&i.0)).count();
+            if count == 0 {
+                continue;
+            }
+            ui.add_space(4.0);
+            ui.label(title(format!("{heading} ({count})")));
+            card(ui, |ui| {
+                for (index, (residue, marked)) in items.iter_mut().filter(|i| of_group(&i.0)).enumerate() {
+                    if index > 0 {
+                        ui.separator();
+                    }
+                    if editable {
+                        ui.checkbox(marked, residue.target.to_string());
+                    } else {
+                        ui.add(egui::Label::new(residue.target.to_string()).wrap());
+                    }
+                    ui.horizontal_wrapped(|ui| {
+                        let (text, color) = match residue.confidence {
+                            Confidence::High => ("confiança alta", p.good),
+                            Confidence::Medium => ("confiança média", p.warn),
+                            Confidence::Low => ("confiança baixa", ui.visuals().weak_text_color()),
+                        };
+                        badge(ui, text, color);
+                        if residue.user_data {
+                            badge(ui, "pode ter dados pessoais", p.bad);
+                        }
+                        ui.label(RichText::new(&residue.evidence).small().weak());
+                    });
+                }
+            });
+        }
+    });
+}

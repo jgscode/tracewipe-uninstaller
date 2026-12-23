@@ -1,12 +1,14 @@
 //! Janela do LimpaTotal. Tudo que demora roda em outra thread e devolve uma atualização de estado.
+mod theme;
+mod views;
+
 use eframe::egui;
 use limpatotal::blockers::{self, Action, Blocker};
-use limpatotal::features::{self, Feature, State};
-use egui_extras::{Column, TableBuilder};
+use limpatotal::features::{self, Feature};
 use limpatotal::inventory::{self, App, Field, Source};
 use limpatotal::remove::{self, Backup};
-use limpatotal::scan::{self, Confidence, Residue};
-use limpatotal::{media, monitor, protect, shell, sys, uninstall};
+use limpatotal::scan::{self, Residue};
+use limpatotal::{media, monitor, protect, sys, uninstall};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
@@ -89,6 +91,37 @@ fn web_url(url: &str) -> bool {
     (lower.starts_with("https://") || lower.starts_with("http://")) && !url.contains(['"', ' '])
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum SortBy {
+    Name,
+    Publisher,
+    Size,
+    Date,
+}
+
+/// Ordena a lista; quem não tem o dado fica sempre no fim, nas duas direções.
+fn sort_apps(apps: &mut Vec<&App>, by: SortBy, descending: bool, size: impl Fn(&App) -> Option<u64>) {
+    let text = |value: &str| (!value.is_empty()).then(|| (0, value.to_lowercase()));
+    let mut keyed: Vec<(Option<(u64, String)>, &App)> = apps
+        .iter()
+        .map(|&app| {
+            let key = match by {
+                SortBy::Name => text(&app.name),
+                SortBy::Publisher => text(&app.publisher),
+                SortBy::Size => size(app).map(|kb| (kb, String::new())),
+                SortBy::Date => text(&app.install_date),
+            };
+            (key, app)
+        })
+        .collect();
+    keyed.sort_by(|a, b| match (&a.0, &b.0) {
+        (Some(x), Some(y)) if descending => y.cmp(x),
+        (Some(x), Some(y)) => x.cmp(y),
+        (x, y) => y.is_some().cmp(&x.is_some()),
+    });
+    *apps = keyed.into_iter().map(|(_, app)| app).collect();
+}
+
 #[derive(Clone)]
 enum Pending {
     Uninstall(App),
@@ -101,6 +134,22 @@ enum Pending {
     /// Fechar um programa ou desativar um item de inicialização.
     Resolve(Action),
     DiscardMonitor,
+}
+
+impl Pending {
+    fn title(&self) -> &'static str {
+        match self {
+            Pending::Uninstall(_) => "Desinstalar programa",
+            Pending::Forced(_) => "Remoção forçada",
+            Pending::Remove => "Remover resíduos",
+            Pending::Kill(_) => "Encerrar à força",
+            Pending::Reboot(_) => "Reiniciar o computador",
+            Pending::Purge(_) => "Excluir backup",
+            Pending::Feature { .. } => "Recurso do Windows",
+            Pending::Resolve(_) => "Liberar a desinstalação",
+            Pending::DiscardMonitor => "Descartar monitoramento",
+        }
+    }
 }
 
 /// Enter confirma e Esc recusa. Tecla repetida não conta, e Enter sobre o botão "Não" recusa.
@@ -138,6 +187,11 @@ pub struct Gui {
     log: Vec<String>,
     busy: Option<(String, Receiver<Update>)>,
     resume: Option<String>,
+    sort: (SortBy, bool),
+    show_log: bool,
+    log_seen: usize,
+    /// Opções de problema abertas no painel de detalhes.
+    show_trouble: bool,
 }
 
 impl Gui {
@@ -165,7 +219,12 @@ impl Gui {
             log: Vec::new(),
             busy: None,
             resume: resume.then(sys::take_pending).flatten(),
+            sort: (SortBy::Name, false),
+            show_log: false,
+            log_seen: 0,
+            show_trouble: false,
         };
+        theme::install(ctx);
         gui.reload(ctx);
         if let Some(path) = installer {
             gui.tab = Tab::Monitor;
@@ -246,6 +305,11 @@ impl Gui {
                 Err(TryRecvError::Empty) => {}
             }
         }
+    }
+
+    /// Declarado pelo programa ou, na falta, medido na pasta.
+    fn size_kb(&self, app: &App) -> Option<u64> {
+        app.size_kb.or_else(|| self.sizes.get(&app.id).copied())
     }
 
     /// Tamanho em texto; "~" quando foi medido na pasta, e não declarado.
@@ -490,440 +554,6 @@ impl Gui {
             })
         });
     }
-
-    fn features_tab(&mut self, ui: &mut egui::Ui) {
-        let ctx = ui.ctx().clone();
-        ui.horizontal(|ui| {
-            let by = ui.label("Buscar:");
-            ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text("nome do recurso")).labelled_by(by.id);
-            if ui.button("Atualizar").clicked() {
-                self.load_features(&ctx);
-            }
-        });
-        let Some(list) = &self.features else { return };
-        let query = self.filter.trim().to_lowercase();
-        let shown: Vec<&Feature> = list
-            .iter()
-            .filter(|f| f.caption.to_lowercase().contains(&query) || f.name.to_lowercase().contains(&query))
-            .collect();
-        let enabled = shown.iter().filter(|f| f.state == State::Enabled).count();
-        ui.label(format!("{} recursos, {enabled} ativados", shown.len()));
-        let mut asked = None;
-        egui::ScrollArea::horizontal().auto_shrink(false).show(ui, |ui| {
-            let height = ui.available_height();
-            TableBuilder::new(ui)
-                .striped(true)
-                .resizable(true)
-                .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
-                .max_scroll_height(height)
-                .column(Column::initial(420.0).at_least(120.0).clip(true))
-                .column(Column::initial(330.0).at_least(80.0).clip(true))
-                .column(Column::initial(90.0))
-                .column(Column::initial(100.0))
-                .header(22.0, |mut header| {
-                    for title in ["Recurso", "Identificador", "Estado", "Ação"] {
-                        header.col(|ui| {
-                            ui.strong(title);
-                        });
-                    }
-                })
-                .body(|body| {
-                    body.rows(24.0, shown.len(), |mut row| {
-                        let feature = shown[row.index()];
-                        for text in [feature.caption.as_str(), &feature.name, feature.state.label()] {
-                            row.col(|ui| {
-                                ui.label(text);
-                            });
-                        }
-                        row.col(|ui| {
-                            let button = match feature.state {
-                                State::Enabled => Some(("Desativar", false)),
-                                State::Disabled => Some(("Ativar", true)),
-                                State::Absent => None,
-                            };
-                            if let Some((label, enable)) = button
-                                && ui.button(label).clicked()
-                            {
-                                asked = Some((feature.caption.clone(), feature.name.clone(), enable));
-                            }
-                        });
-                    });
-                });
-        });
-        if let Some((caption, name, enable)) = asked {
-            let text = if enable {
-                format!("Ativar o recurso \"{caption}\"?")
-            } else {
-                format!("Desativar o recurso \"{caption}\"? Outros programas podem depender dele, inclusive este app. Dá para reativar depois nesta aba.")
-            };
-            self.confirm = Some((text, Pending::Feature { name, enable }));
-        }
-    }
-
-    fn apps_tab(&mut self, ui: &mut egui::Ui) {
-        let ctx = ui.ctx().clone();
-        ui.horizontal(|ui| {
-            let by = ui.label("Buscar por:");
-            egui::ComboBox::from_id_salt("campo")
-                .selected_text(self.field.label())
-                .show_ui(ui, |ui| {
-                    for field in Field::ALL {
-                        ui.selectable_value(&mut self.field, field, field.label());
-                    }
-                })
-                .response
-                .labelled_by(by.id);
-            ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text("texto a procurar"));
-            if ui.button("Atualizar").clicked() {
-                self.reload(&ctx);
-            }
-        });
-
-        if let Some(app) = self.selected_app() {
-            ui.group(|ui| {
-                ui.horizontal(|ui| {
-                    if let Some(icon) = self.icons.get(&app.id) {
-                        ui.add(egui::Image::new(icon).fit_to_exact_size(egui::vec2(32.0, 32.0)));
-                    }
-                    ui.heading(&app.name);
-                });
-                let estimated = if app.date_estimated && !app.install_date.is_empty() { " (estimada)" } else { "" };
-                let or_dash = |s: String| if s.is_empty() { "—".to_string() } else { s };
-                ui.label(format!(
-                    "Empresa: {} · Versão: {} · Tamanho: {} · Plataforma: {} · Instalado em: {}{estimated} · Tipo: {:?}",
-                    or_dash(app.publisher.clone()),
-                    or_dash(app.version.clone()),
-                    or_dash(self.size_of(&app)),
-                    or_dash(app.platform.clone()),
-                    or_dash(app.date_br()),
-                    app.source
-                ));
-                if !app.website.is_empty() {
-                    ui.horizontal(|ui| {
-                        ui.label("Site:");
-                        if !web_url(&app.website) {
-                            ui.label(&app.website);
-                        } else if ui.link(&app.website).clicked() {
-                            let mut explorer = std::process::Command::new(sys::windir().join("explorer.exe"));
-                            if let Err(e) = explorer.arg(&app.website).spawn() {
-                                self.log.push(format!("Não abriu o site: {e}"));
-                            }
-                        }
-                    });
-                }
-                if !app.comment.is_empty() {
-                    ui.label(format!("Comentário: {}", app.comment));
-                }
-                if let Some(loc) = &app.location {
-                    ui.label(format!("Pasta: {}", loc.display()));
-                }
-                ui.horizontal_wrapped(|ui| {
-                    if ui.button("Desinstalar").clicked() {
-                        self.confirm_uninstall(app.clone());
-                    }
-                    if ui.button("Ver resíduos (sem remover)").clicked() {
-                        self.preview(&ctx, app.clone());
-                    }
-                    if app.source != Source::Store && ui.button("Remoção forçada").clicked() {
-                        let text = format!(
-                            "Pular o desinstalador e procurar os restos de \"{}\"? Use quando ele está quebrado. O risco de falso positivo é maior: revise cada item.",
-                            app.name
-                        );
-                        self.confirm = Some((text, Pending::Forced(app.clone())));
-                    }
-                    if ui.button("O que está bloqueando?").clicked() {
-                        self.check_blockers(&ctx, app.clone());
-                    }
-                    if ui.button("Reiniciar e tentar de novo").clicked() {
-                        let text = "Reiniciar o computador em 30 s e reabrir o LimpaTotal no próximo logon? Salve seu trabalho antes.";
-                        self.confirm = Some((text.into(), Pending::Reboot(app.id.clone())));
-                    }
-                });
-                for blocker in self.blockers.clone() {
-                    ui.separator();
-                    ui.label(&blocker.description);
-                    ui.weak(&blocker.suggestion);
-                    ui.horizontal(|ui| match &blocker.action {
-                        Action::Process { .. } => {
-                            if ui.button("Fechar").clicked() {
-                                let text = format!("Pedir ao programa que feche? {}", blocker.description);
-                                self.confirm = Some((text, Pending::Resolve(blocker.action.clone())));
-                            }
-                            if ui.button("Encerrar à força").clicked() {
-                                let text = "Encerrar o processo sem salvar? Trabalho não salvo será perdido.";
-                                self.confirm = Some((text.into(), Pending::Kill(blocker.action.clone())));
-                            }
-                        }
-                        Action::Startup(_) => {
-                            if ui.button("Desativar (pode ser desfeito em Backups)").clicked() {
-                                let text = format!("Desativar? {}", blocker.description);
-                                self.confirm = Some((text, Pending::Resolve(blocker.action.clone())));
-                            }
-                        }
-                        Action::None => {}
-                    });
-                }
-            });
-        }
-
-        self.table(ui);
-    }
-
-    fn table(&mut self, ui: &mut egui::Ui) {
-        let store = self.tab == Tab::Store;
-        let shown: Vec<&App> = self
-            .apps
-            .iter()
-            .filter(|a| (a.source == Source::Store) == store && a.matches(self.field, &self.filter))
-            .collect();
-        ui.label(format!("{} {}", shown.len(), if store { "apps da Store" } else { "programas" }));
-        let mut clicked = None;
-        egui::ScrollArea::horizontal().auto_shrink(false).show(ui, |ui| {
-            let height = ui.available_height();
-            // Rótulos não selecionáveis, para o clique chegar à linha.
-            ui.style_mut().interaction.selectable_labels = false;
-            let mut table = TableBuilder::new(ui)
-                .striped(true)
-                .resizable(true)
-                .sense(egui::Sense::click())
-                .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
-                .max_scroll_height(height)
-                .column(Column::exact(24.0));
-            const COLUMNS: [(&str, f32); 8] = [
-                ("Nome", 250.0),
-                ("Versão", 110.0),
-                ("Empresa", 170.0),
-                ("Tamanho", 80.0),
-                ("Plataforma", 75.0),
-                ("Instalado em", 90.0),
-                ("Site", 220.0),
-                ("Comentário", 260.0),
-            ];
-            for (_, width) in COLUMNS {
-                table = table.column(Column::initial(width).at_least(50.0).clip(true));
-            }
-            table
-                .header(22.0, |mut header| {
-                    header.col(|_| {});
-                    for (title, _) in COLUMNS {
-                        header.col(|ui| {
-                            ui.strong(title);
-                        });
-                    }
-                })
-                .body(|body| {
-                    body.rows(24.0, shown.len(), |mut row| {
-                        let app = shown[row.index()];
-                        row.set_selected(self.selected.as_ref() == Some(&app.id));
-                        row.col(|ui| {
-                            if let Some(icon) = self.icons.get(&app.id) {
-                                ui.add(egui::Image::new(icon).fit_to_exact_size(egui::vec2(20.0, 20.0)));
-                            }
-                        });
-                        let date = app.date_br();
-                        let date = if app.date_estimated && !date.is_empty() { format!("~{date}") } else { date };
-                        // O nome é um item selecionável: acessível por teclado e leitor de tela.
-                        row.col(|ui| {
-                            if ui.selectable_label(self.selected.as_ref() == Some(&app.id), &app.name).clicked() {
-                                clicked = Some(app.id.clone());
-                            }
-                        });
-                        for text in [
-                            app.version.clone(),
-                            app.publisher.clone(),
-                            self.size_of(app),
-                            app.platform.clone(),
-                            date,
-                            app.website.clone(),
-                            app.comment.clone(),
-                        ] {
-                            row.col(|ui| {
-                                ui.label(text);
-                            });
-                        }
-                        if row.response().clicked() {
-                            clicked = Some(app.id.clone());
-                        }
-                    });
-                });
-        });
-        if let Some(id) = clicked {
-            self.selected = Some(id);
-            self.blockers.clear();
-        }
-    }
-
-    fn leftovers_tab(&mut self, ui: &mut egui::Ui) {
-        if let Some(Leftovers { app, items, preview: true }) = &self.leftovers {
-            let app = app.clone();
-            ui.heading(format!("Prévia de resíduos de {}", app.name));
-            ui.label("O programa continua instalado; nada pode ser removido por esta tela.");
-            if ui.button("Desinstalar agora").clicked() {
-                self.confirm_uninstall(app);
-                return;
-            }
-            egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                for (residue, _) in items {
-                    ui.label(residue.target.to_string());
-                    let personal = if residue.user_data { " · pode ter dados pessoais" } else { "" };
-                    ui.weak(format!("      {}{personal}", residue.evidence));
-                }
-            });
-            return;
-        }
-        let Some(Leftovers { app, items, .. }) = &mut self.leftovers else {
-            ui.label("Nenhuma varredura. Escolha um programa em \"App\".");
-            return;
-        };
-        ui.heading(format!("Resíduos de {}", app.name));
-        ui.label("Só os itens marcados serão removidos. Dados pessoais e itens duvidosos vêm desmarcados.");
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Antes de remover:");
-            ui.radio_value(&mut self.backup, Backup::Quarantine, "Quarentena do LimpaTotal");
-            ui.radio_value(&mut self.backup, Backup::RestorePoint, "Ponto de restauração do Windows");
-            ui.radio_value(&mut self.backup, Backup::Both, "Os dois");
-        });
-        if self.backup == Backup::RestorePoint {
-            ui.colored_label(
-                ui.visuals().warn_fg_color,
-                "O ponto de restauração não recupera documentos nem dados em AppData: os arquivos serão apagados de vez.",
-            );
-        }
-        let count = items.iter().filter(|i| i.1).count();
-        let personal = items.iter().filter(|i| i.1 && i.0.user_data).count();
-        ui.horizontal(|ui| {
-            if ui.button("Marcar recomendados").clicked() {
-                items.iter_mut().for_each(|i| i.1 = i.0.preselected());
-            }
-            if ui.button("Desmarcar todos").clicked() {
-                items.iter_mut().for_each(|i| i.1 = false);
-            }
-            if ui.add_enabled(count > 0, egui::Button::new(format!("Remover {count} itens"))).clicked() {
-                let mut text = format!("Remover {count} itens de \"{}\"?", app.name);
-                if personal > 0 {
-                    text.push_str(&format!(" {personal} deles podem conter dados pessoais."));
-                }
-                if self.backup == Backup::RestorePoint {
-                    text.push_str(" Os arquivos NÃO poderão ser recuperados pela quarentena.");
-                }
-                self.confirm = Some((text, Pending::Remove));
-            }
-        });
-        if items.is_empty() {
-            ui.label("Nenhum resíduo encontrado.");
-        }
-        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            for (residue, marked) in items {
-                let confidence = match residue.confidence {
-                    Confidence::High => "alta",
-                    Confidence::Medium => "média",
-                    Confidence::Low => "baixa",
-                };
-                ui.checkbox(marked, residue.target.to_string());
-                let personal = if residue.user_data { " · pode ter dados pessoais" } else { "" };
-                ui.weak(format!("      confiança {confidence} · {}{personal}", residue.evidence));
-            }
-        });
-    }
-
-    fn backups_tab(&mut self, ui: &mut egui::Ui) {
-        let ctx = ui.ctx().clone();
-        let Ok(root) = self.root.clone() else { return };
-        ui.label("Sessões de quarentena. Restaurar não sobrescreve o que já existe.");
-        if self.backups.is_empty() {
-            ui.label("Nenhuma sessão.");
-        }
-        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            for (id, label, count) in self.backups.clone() {
-                ui.horizontal(|ui| {
-                    ui.label(format!("{label} — {count} itens"));
-                    if ui.button("Restaurar").clicked() {
-                        let (root, id) = (root.clone(), id.clone());
-                        self.work(&ctx, "Restaurando…", move || {
-                            let result = remove::restore(&root, &id);
-                            Box::new(move |gui, ctx| {
-                                match result {
-                                    Ok(log) => gui.log.extend(log),
-                                    Err(e) => gui.log.push(e),
-                                }
-                                gui.reload(ctx);
-                            })
-                        });
-                    }
-                    if ui.button("Excluir definitivamente").clicked() {
-                        let text = format!("Apagar de vez o backup \"{label}\"? Não será possível restaurar.");
-                        self.confirm = Some((text, Pending::Purge(id.clone())));
-                    }
-                });
-            }
-        });
-    }
-
-    fn monitor_tab(&mut self, ui: &mut egui::Ui) {
-        let ctx = ui.ctx().clone();
-        let Ok(root) = self.root.clone() else { return };
-        ui.label("Monitore uma instalação para saber o que ela criou. A desinstalação fica mais precisa.");
-        ui.label("Feche outros programas antes: o que eles criarem no período também aparece (desmarcado).");
-        ui.add_space(8.0);
-
-        ui.strong("Menu de contexto do Explorer");
-        if let Ok(exe) = std::env::current_exe() {
-            let state = shell::state(&exe);
-            let (status, button, enable) = match state {
-                shell::State::Off => ("Desativado.", "Ativar \"Instalação Monitorada\"", true),
-                shell::State::On => ("Ativado para arquivos .exe e .msi.", "Desativar", false),
-                shell::State::Stale => ("Aponta para outra cópia do LimpaTotal.", "Atualizar para esta cópia", true),
-            };
-            ui.label(status);
-            if ui.button(button).clicked()
-                && let Err(e) = shell::set_enabled(&exe, enable)
-            {
-                self.log.push(e);
-            }
-            ui.weak("No Windows 11 a opção fica em \"Mostrar mais opções\" (ou Shift+F10).");
-        }
-        ui.add_space(12.0);
-
-        ui.strong("Instalador");
-        let idle = self.monitor_job.is_none() && !monitor::running(&root);
-        if ui.add_enabled(idle, egui::Button::new("Selecionar instalador e monitorar…")).clicked() {
-            self.monitor_installer(&ctx, None);
-        }
-        if self.monitor_job.is_some() {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label("Aguardando a instalação terminar…");
-            });
-        }
-        if !monitor::running(&root) {
-            return;
-        }
-        ui.add_space(12.0);
-        ui.label("Monitoramento em andamento. Se ele não terminar sozinho, conclua depois de instalar.");
-        let label = ui.label("Nome do programa (opcional):");
-        ui.text_edit_singleline(&mut self.monitor_name).labelled_by(label.id);
-        ui.horizontal(|ui| {
-            if ui.button("Concluir agora").clicked() {
-                let (root, name) = (root.clone(), self.monitor_name.clone());
-                self.work(&ctx, "Comparando…", move || {
-                    let result = monitor::finish(&root, &name);
-                    Box::new(move |gui, ctx| match result {
-                        Ok((name, created)) => {
-                            // Para de esperar o instalador, que pode ter deixado o app aberto.
-                            gui.monitor_job = None;
-                            gui.log.push(format!("{name}: {} itens criados foram registrados.", created.len()));
-                            gui.reload(ctx);
-                        }
-                        Err(e) => gui.log.push(e),
-                    })
-                });
-            }
-            if ui.button("Descartar").clicked() {
-                let text = "Descartar o monitoramento em andamento? O que foi registrado será perdido.";
-                self.confirm = Some((text.into(), Pending::DiscardMonitor));
-            }
-        });
-    }
 }
 
 impl eframe::App for Gui {
@@ -950,50 +580,9 @@ impl eframe::App for Gui {
         let idle = self.busy.is_none();
 
         egui::Panel::top("topo").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                if ui.selectable_label(self.tab.is_category(), "App").clicked() {
-                    self.switch_tab(self.category);
-                }
-                for (tab, name) in [(Tab::Leftovers, "Resíduos"), (Tab::Backups, "Backups"), (Tab::Monitor, "Monitor")] {
-                    if ui.selectable_label(self.tab == tab, name).clicked() {
-                        self.switch_tab(tab);
-                    }
-                }
-                if let Some((label, _)) = &self.busy {
-                    ui.spinner();
-                    ui.label(label);
-                }
-            });
-            if self.tab.is_category() {
-                ui.horizontal(|ui| {
-                    ui.weak("App ›");
-                    for (tab, name) in [
-                        (Tab::Apps, "Normais"),
-                        (Tab::Store, "Microsoft Store"),
-                        (Tab::Features, "Recursos do Windows"),
-                    ] {
-                        if ui.selectable_label(self.tab == tab, name).clicked() {
-                            self.switch_tab(tab);
-                        }
-                    }
-                });
-            }
-            if !sys::is_admin() {
-                ui.colored_label(ui.visuals().warn_fg_color, "Sem privilégios de administrador: várias operações vão falhar.");
-            }
-            if let Err(e) = &self.root {
-                ui.colored_label(ui.visuals().error_fg_color, format!("Sem pasta de dados: {e}"));
-            }
+            ui.add_enabled_ui(self.confirm.is_none(), |ui| self.navigation(ui));
         });
-
-        egui::Panel::bottom("registro").resizable(true).show(ui, |ui| {
-            ui.strong("Registro");
-            egui::ScrollArea::vertical().max_height(120.0).auto_shrink(false).stick_to_bottom(true).show(ui, |ui| {
-                for line in &self.log {
-                    ui.label(line);
-                }
-            });
-        });
+        egui::Panel::bottom("registro").show(ui, |ui| self.status_bar(ui));
 
         egui::CentralPanel::default().show(ui, |ui| {
             ui.add_enabled_ui(idle && self.confirm.is_none(), |ui| match self.tab {
@@ -1007,12 +596,13 @@ impl eframe::App for Gui {
 
         if let Some((text, pending)) = self.confirm.clone() {
             let modal = egui::Modal::new(egui::Id::unique("confirmar")).show(&ctx, |ui| {
-                ui.set_max_width(420.0);
-                ui.label(&text);
+                ui.set_width(420.0);
+                ui.label(egui::RichText::new(pending.title()).heading());
+                ui.add(egui::Label::new(&text).wrap());
                 ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    let yes = ui.button("Sim (Enter)");
-                    let no = ui.button("Não (Esc)");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let no = ui.add(egui::Button::new("Não (Esc)").min_size(egui::vec2(110.0, 34.0)));
+                    let yes = theme::danger(ui, "Sim (Enter)", 110.0);
                     (yes.clicked(), no.clicked(), no.has_focus())
                 })
                 .inner
@@ -1032,6 +622,92 @@ impl eframe::App for Gui {
     }
 }
 
+impl Gui {
+    /// Abas principais e, dentro de "App", as categorias.
+    fn navigation(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.label(theme::title("LimpaTotal").size(17.0));
+            ui.add_space(16.0);
+            let leftovers = match &self.leftovers {
+                Some(l) if !l.items.is_empty() => format!("Resíduos ({})", l.items.len()),
+                _ => "Resíduos".to_string(),
+            };
+            let tabs = [
+                (self.category, "App".to_string(), self.tab.is_category()),
+                (Tab::Leftovers, leftovers, self.tab == Tab::Leftovers),
+                (Tab::Backups, "Backups".to_string(), self.tab == Tab::Backups),
+                (Tab::Monitor, "Monitor".to_string(), self.tab == Tab::Monitor),
+            ];
+            for (tab, name, selected) in tabs {
+                let button = egui::Button::selectable(selected, theme::title(name).size(15.0))
+                    .frame_when_inactive(selected)
+                    .min_size(egui::vec2(84.0, 34.0));
+                if ui.add(button).clicked() {
+                    self.switch_tab(tab);
+                }
+            }
+        });
+        if self.tab.is_category() {
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new("App ›").weak());
+                for (tab, name) in
+                    [(Tab::Apps, "Normais"), (Tab::Store, "Microsoft Store"), (Tab::Features, "Recursos do Windows")]
+                {
+                    let selected = self.tab == tab;
+                    let button = egui::Button::selectable(selected, name).frame_when_inactive(selected);
+                    if ui.add(button).clicked() {
+                        self.switch_tab(tab);
+                    }
+                }
+            });
+        }
+        if !sys::is_admin() {
+            ui.colored_label(ui.visuals().warn_fg_color, "Sem privilégios de administrador: várias operações vão falhar.");
+        }
+        if let Err(e) = &self.root {
+            ui.colored_label(ui.visuals().error_fg_color, format!("Sem pasta de dados: {e}"));
+        }
+        ui.add_space(4.0);
+    }
+
+    /// Uma linha com o que está acontecendo; o histórico abre sob demanda ou quando há várias novidades ou falha.
+    fn status_bar(&mut self, ui: &mut egui::Ui) {
+        let new = &self.log[self.log_seen.min(self.log.len())..];
+        if new.len() > 1 || new.iter().any(|line| line.to_lowercase().contains("falha")) {
+            self.show_log = true;
+        }
+        self.log_seen = self.log.len();
+
+        if self.show_log && !self.log.is_empty() {
+            egui::ScrollArea::vertical().max_height(130.0).auto_shrink([false, true]).stick_to_bottom(true).show(ui, |ui| {
+                for line in &self.log {
+                    ui.label(line);
+                }
+            });
+            ui.separator();
+        }
+        ui.horizontal(|ui| {
+            if !self.log.is_empty() {
+                let text = if self.show_log { "Ocultar histórico" } else { "Histórico" };
+                if ui.button(text).clicked() {
+                    self.show_log = !self.show_log;
+                }
+            }
+            if let Some((label, _)) = &self.busy {
+                ui.spinner();
+                ui.label(label);
+            } else if let Some(line) = self.log.last() {
+                if !self.show_log {
+                    ui.add(egui::Label::new(line).wrap());
+                }
+            } else {
+                ui.label(egui::RichText::new("Pronto").weak());
+            }
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1048,5 +724,20 @@ mod tests {
         // Enter segurado desde o botão que abriu a pergunta não confirma.
         assert_eq!(answer(&[key(egui::Key::Enter, true)], false), None);
         assert_eq!(answer(&[], false), None);
+    }
+
+    #[test]
+    fn sorting_keeps_unknown_values_last() {
+        let app = |name: &str, date: &str| App { name: name.into(), install_date: date.into(), ..App::default() };
+        let apps = [app("b", "2026-01-02"), app("A", ""), app("c", "2025-12-31")];
+        let order = |by, descending| {
+            let mut shown: Vec<&App> = apps.iter().collect();
+            sort_apps(&mut shown, by, descending, |a| (a.name != "c").then_some(a.name.len() as u64));
+            shown.iter().map(|a| a.name.as_str()).collect::<String>()
+        };
+        assert_eq!(order(SortBy::Name, false), "Abc");
+        assert_eq!(order(SortBy::Date, false), "cbA");
+        assert_eq!(order(SortBy::Date, true), "bcA");
+        assert_eq!(order(SortBy::Size, false).chars().last(), Some('c'));
     }
 }

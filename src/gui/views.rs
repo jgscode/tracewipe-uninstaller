@@ -1,6 +1,6 @@
 //! As telas. Só desenham e disparam as ações definidas em `gui.rs`.
 use super::theme::{self, badge, card, danger, empty_state, primary, title};
-use super::{Gui, Leftovers, Pending, RowAction, SortBy, Tab, sort_apps, web_url};
+use super::{Gui, Leftovers, Pending, RowAction, SortBy, Tab, mark_all, sort_apps, web_url};
 use eframe::egui::{self, RichText, vec2};
 use egui_extras::{Column, TableBuilder};
 use limpatotal::blockers::Action;
@@ -538,7 +538,10 @@ impl Gui {
                 }
                 Backup::Quarantine | Backup::Both => {}
             }
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Marcar todos").on_hover_text("Os itens de \"Preservar\" são marcados um a um.").clicked() {
+                    mark_all(items);
+                }
                 if ui.button("Marcar recomendados").clicked() {
                     items.iter_mut().for_each(|i| i.1 = i.0.preselected());
                 }
@@ -731,7 +734,7 @@ fn residue_list(ui: &mut egui::Ui, items: &mut [(Residue, bool)], editable: bool
             ui.add_space(4.0);
             ui.label(title(format!("{heading} ({count})")));
             if group == 0 {
-                ui.label(RichText::new("Pode ser trabalho seu ou algo compartilhado. Abra e confira antes de marcar.").color(p.bad));
+                ui.label(RichText::new("Pode ser trabalho seu ou algo compartilhado. Abra e confira; \"Marcar todos\" não inclui estes.").color(p.bad));
             }
             card(ui, |ui| {
                 for (index, (residue, marked)) in items.iter_mut().filter(|i| of_group(&i.0)).enumerate() {

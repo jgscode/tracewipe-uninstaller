@@ -7,7 +7,7 @@ use limpatotal::blockers::{self, Action, Blocker};
 use limpatotal::features::{self, Feature};
 use limpatotal::inventory::{self, App, Field, Source};
 use limpatotal::remove::{self, Backup};
-use limpatotal::scan::{self, Residue};
+use limpatotal::scan::{self, Residue, Risk};
 use limpatotal::{media, monitor, protect, sys, uninstall};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -46,6 +46,11 @@ struct Leftovers {
     items: Vec<(Residue, bool)>,
     /// Varredura antes de desinstalar: somente leitura.
     preview: bool,
+}
+
+/// "Marcar todos" deixa "Preservar" como está: esses só são marcados um a um.
+fn mark_all(items: &mut [(Residue, bool)]) {
+    items.iter_mut().filter(|i| i.0.risk() != Risk::High).for_each(|i| i.1 = true);
 }
 
 /// Ícones primeiro, que são rápidos; depois o tamanho de quem não o declara.
@@ -814,6 +819,8 @@ impl Gui {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use limpatotal::remove::Target;
+    use limpatotal::scan::Confidence;
 
     fn key(key: egui::Key, repeat: bool) -> egui::Event {
         egui::Event::Key { key, physical_key: None, pressed: true, repeat, modifiers: egui::Modifiers::NONE }
@@ -827,6 +834,23 @@ mod tests {
         // Enter segurado desde o botão que abriu a pergunta não confirma.
         assert_eq!(answer(&[key(egui::Key::Enter, true)], false), None);
         assert_eq!(answer(&[], false), None);
+    }
+
+    #[test]
+    fn marking_all_skips_kept_items() {
+        let item = |keep| {
+            let residue = Residue {
+                target: Target::Path(r"D:\Apps\Exemplo".into()),
+                evidence: String::new(),
+                confidence: Confidence::Medium,
+                user_data: true,
+                keep,
+            };
+            (residue, false)
+        };
+        let mut items = [item(false), item(true)];
+        mark_all(&mut items);
+        assert!(items[0].1 && !items[1].1);
     }
 
     #[test]

@@ -26,7 +26,7 @@ impl Gui {
         }
     }
 
-    fn store_settings(&mut self) {
+    pub(super) fn store_settings(&mut self) {
         let Ok(root) = &self.root else { return };
         if let Err(e) = self.settings.save(root) {
             self.log.push(format!("Falha: {e}"));

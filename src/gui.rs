@@ -1,4 +1,5 @@
 //! Janela do TraceWipe. Tudo que demora roda em outra thread e devolve uma atualização de estado.
+mod columns;
 mod filters;
 mod preferences;
 mod theme;
@@ -302,6 +303,8 @@ pub struct Gui {
     notice: Option<String>,
     resume: Option<String>,
     sort: (SortBy, bool),
+    /// Larguras da lista por coluna, para acompanharem a troca de lugar.
+    widths: HashMap<columns::Col, f32>,
     show_log: bool,
     log_seen: usize,
     /// Opções de problema abertas no painel de detalhes.
@@ -349,6 +352,7 @@ impl Gui {
             notice: None,
             resume: resume.then(sys::take_pending).flatten(),
             sort: (SortBy::Name, false),
+            widths: HashMap::new(),
             show_log: false,
             log_seen: 0,
             show_trouble: false,

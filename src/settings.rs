@@ -33,6 +33,8 @@ pub struct Settings {
     pub minimize_to_tray: bool,
     pub default_backup: Backup,
     pub theme: Theme,
+    /// Colunas da lista, na ordem escolhida. Texto, para uma chave desconhecida não invalidar o arquivo.
+    pub columns: Vec<String>,
 }
 
 impl Settings {

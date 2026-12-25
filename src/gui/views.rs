@@ -1,4 +1,5 @@
 //! As telas. Só desenham e disparam as ações definidas em `gui.rs`.
+use super::columns::{self, Col, HeaderAction};
 use super::filters::{LastUse, day};
 use super::preferences::BACKUPS;
 use super::theme::{self, badge, card, danger, empty_state, primary, title};
@@ -90,22 +91,6 @@ fn placeholder(ui: &mut egui::Ui, name: &str, size: f32) {
     let initial = name.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().to_string()).unwrap_or_default();
     let font = egui::FontId::proportional(size * 0.58);
     ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, initial, font, ui.visuals().strong_text_color());
-}
-
-/// Cabeçalho de tabela; devolve `true` quando pedem para ordenar por ele.
-fn header(ui: &mut egui::Ui, text: &str, sort: Option<bool>) -> bool {
-    // Só o nome é um botão nas células; os demais títulos alinham com texto puro.
-    if text != "Nome" {
-        ui.spacing_mut().button_padding.x = 0.0;
-    }
-    let mark = match sort {
-        Some(true) => " ↓",
-        Some(false) => " ↑",
-        None => "",
-    };
-    ui.add(egui::Button::new(title(format!("{text}{mark}")).weak()).frame_when_inactive(false))
-        .on_hover_text("Ordenar por esta coluna")
-        .clicked()
 }
 
 impl Gui {
@@ -325,53 +310,55 @@ impl Gui {
 
         // Com o painel aberto, o que ele já mostra sai da tabela.
         let compact = self.selected_app().is_some();
-        let mut columns: Vec<(&str, f32, Option<SortBy>)> = vec![
-            ("Nome", 260.0, Some(SortBy::Name)),
-            ("Versão", 100.0, None),
-            ("Empresa", 160.0, Some(SortBy::Publisher)),
-            ("Tamanho", 112.0, Some(SortBy::Size)),
-            ("Instalado em", 110.0, Some(SortBy::Date)),
-        ];
-        // Com o filtro, a data que o justifica aparece logo depois do nome.
-        if with_use {
-            columns.insert(1, ("Último uso", 110.0, None));
-        }
-        if !compact {
-            columns.extend([("Plataforma", 80.0, None), ("Site", 150.0, None), ("Comentário", 160.0, None)]);
-        }
+        let mut order = columns::order(&self.settings.columns);
+        let visible: Vec<Col> = order
+            .iter()
+            .copied()
+            .filter(|col| match col {
+                Col::LastUse => with_use,
+                Col::Location | Col::Platform | Col::Site | Col::Comment => !compact,
+                _ => true,
+            })
+            .collect();
 
         let mut clicked = None;
-        let mut sort_by = None;
+        let mut header_action = None;
         let mut chosen = None;
+        let mut widths = Vec::new();
         egui::ScrollArea::horizontal().auto_shrink(false).show(ui, |ui| {
             let height = ui.available_height();
             // Rótulos não selecionáveis, para o clique chegar à linha.
             ui.style_mut().interaction.selectable_labels = false;
             ui.spacing_mut().item_spacing.x = f32::from(theme::EDGE);
             let mut table = TableBuilder::new(ui)
-                .id_salt(compact)
+                // A largura é guardada por posição: cada conjunto de colunas tem a sua.
+                .id_salt(&visible)
                 .striped(true)
                 .resizable(true)
                 .sense(egui::Sense::click())
                 .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
                 .max_scroll_height(height)
                 .column(Column::exact(30.0));
-            for (index, (_, width, _)) in columns.iter().enumerate() {
-                let column = if index + 1 == columns.len() { Column::remainder() } else { Column::initial(*width) };
+            for (index, col) in visible.iter().enumerate() {
+                let column = if index + 1 == visible.len() {
+                    Column::remainder()
+                } else {
+                    Column::initial(self.widths.get(col).copied().unwrap_or(col.width()))
+                };
                 table = table.column(column.at_least(60.0).clip(true));
             }
             table
                 .header(30.0, |mut row| {
                     row.col(|_| {});
-                    for &(text, _, key) in &columns {
-                        row.col(|ui| match key {
-                            Some(key) => {
-                                if header(ui, text, (by == key).then_some(descending)) {
-                                    sort_by = Some(key);
-                                }
+                    for (index, &col) in visible.iter().enumerate() {
+                        row.col(|ui| {
+                            // Acompanha a coluna quando ela muda de lugar. A última só preenche a sobra.
+                            if index + 1 < visible.len() {
+                                widths.push((col, ui.max_rect().width()));
                             }
-                            None => {
-                                ui.label(title(text).weak());
+                            let sort = col.sort().filter(|key| *key == by).map(|_| descending);
+                            if let Some(action) = columns::header(ui, col, sort) {
+                                header_action = Some(action);
                             }
                         });
                     }
@@ -396,21 +383,26 @@ impl Gui {
                             }
                             name.context_menu(|ui| row_menu(ui, app, &mut chosen));
                         });
-                        for &(column, ..) in columns.iter().skip(1) {
+                        for &column in visible.iter().skip(1) {
                             let mut date = app.date_br();
                             if app.date_estimated && !date.is_empty() {
                                 date.insert(0, '~');
                             }
                             let size = self.size_of(app);
                             let (text, approximate) = match column {
-                                "Último uso" => (self.last_used(app).map_or("sem registro".into(), day), None),
-                                "Versão" => (app.version.clone(), None),
-                                "Empresa" => (app.publisher.clone(), None),
-                                "Tamanho" => (size, Some("~ medido na pasta, não declarado pelo programa")),
-                                "Instalado em" => (date, Some("~ data estimada")),
-                                "Plataforma" => (app.platform.clone(), Some("~ deduzida do registro")),
-                                "Site" => (app.website.clone(), None),
-                                _ => (app.comment.clone(), None),
+                                Col::LastUse => (self.last_used(app).map_or("sem registro".into(), day), None),
+                                Col::Version => (app.version.clone(), None),
+                                Col::Publisher => (app.publisher.clone(), None),
+                                Col::Size => (size, Some("~ medido na pasta, não declarado pelo programa")),
+                                Col::Location => {
+                                    (app.location.as_ref().map(|l| l.display().to_string()).unwrap_or_default(), None)
+                                }
+                                Col::Date => (date, Some("~ data estimada")),
+                                Col::Platform => (app.platform.clone(), Some("~ deduzida do registro")),
+                                Col::Site => (app.website.clone(), None),
+                                Col::Comment => (app.comment.clone(), None),
+                                // Sempre a primeira, desenhada acima.
+                                Col::Name => continue,
                             };
                             row.col(|ui| {
                                 let tip = approximate.filter(|_| text.starts_with('~'));
@@ -428,10 +420,22 @@ impl Gui {
                     });
                 });
         });
-        if let Some(key) = sort_by {
-            // Tamanho e data começam pelo maior e pelo mais recente.
-            let start_descending = matches!(key, SortBy::Size | SortBy::Date);
-            self.sort = (key, if by == key { !descending } else { start_descending });
+        self.widths.extend(widths);
+        match header_action {
+            Some(HeaderAction::Sort(key)) => {
+                // Tamanho e data começam pelo maior e pelo mais recente.
+                let start_descending = matches!(key, SortBy::Size | SortBy::Date);
+                self.sort = (key, if by == key { !descending } else { start_descending });
+            }
+            Some(HeaderAction::Move { dragged, target, after }) => {
+                let before = order.clone();
+                columns::move_column(&mut order, dragged, target, after);
+                if order != before {
+                    self.settings.columns = order.iter().map(|col| col.key().to_string()).collect();
+                    self.store_settings();
+                }
+            }
+            None => {}
         }
         if let Some(id) = clicked {
             self.select(id);

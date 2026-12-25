@@ -42,6 +42,8 @@ Não remova nem mude o comportamento destes sem decisão explícita.
   arquivo instalador pela própria aba.
 - Abas App, Resíduos, Backups e Monitor; dentro de App, uma barra lateral com botões grandes de ícone e
   dica: Normais, Microsoft Store e Recursos do Windows.
+- Coluna "Local" (pasta de instalação) depois de "Tamanho". As colunas mudam de lugar arrastando o título,
+  e a ordem fica gravada; o ícone e o "Nome" ficam sempre primeiro. O título inteiro da célula é o botão.
 - Página de Configurações: caminho da quarentena, iniciar com o Windows, iniciar minimizado, fechar para
   a bandeja, minimizar para a bandeja, backup padrão e tema. Sem opção de desligar confirmações.
 - Toda ação destrutiva pede confirmação: **Sim (Enter) / Não (Esc)**.
@@ -50,7 +52,7 @@ Não remova nem mude o comportamento destes sem decisão explícita.
 
 ## Implementado
 
-Até 2026-12-23 (versão 0.2.0). O detalhe de cada item está no `git log`.
+Até 2026-12-25 (versão 0.2.0). O detalhe de cada item está no `git log`.
 
 | Área | O que existe | Commits |
 |---|---|---|
@@ -74,13 +76,14 @@ Até 2026-12-23 (versão 0.2.0). O detalhe de cada item está no `git log`.
 | Bandeja | fechar/minimizar para a bandeja; uma instância só (a segunda abertura mostra a primeira) | 0.2.0 |
 | Sobre | versão, autor, licença, repositório e pasta de dados (vêm do `Cargo.toml`) | 0.1.0 |
 | Instalador | Inno Setup; mantém os backups ao desinstalar; o app não desinstala a si mesmo | 0.1.0 |
+| Lista | barra lateral de categorias; coluna "Local"; título inteiro clicável; arrastar colunas, com a ordem gravada | 2026-12-25 |
 
 ## Comandos
 
 ```
 cargo build                    # depuração: não pede administrador
 cargo build --release          # tracewipe.exe (pede administrador) e tracewipe-mcp.exe
-cargo test                     # em 2026-12-23: 40 na biblioteca + 5 na janela
+cargo test                     # em 2026-12-25: 40 na biblioteca + 7 na janela
 cargo clippy --all-targets     # precisa ficar sem avisos
 .\installer\build.ps1          # instalador em target\installer (exige Inno Setup 6)
 ```
@@ -129,6 +132,7 @@ cargo clippy --all-targets     # precisa ficar sem avisos
 | `main.rs` | janela; argumentos `--retomar` e `--monitorar "instalador"` |
 | `gui.rs` | estado, ações, navegação, diálogos, testes da janela |
 | `gui/views.rs` | as telas (só desenham e chamam ações de `gui.rs`) |
+| `gui/columns.rs` | colunas da lista, ordem escolhida e cabeçalho (ordenar e arrastar) |
 | `gui/filters.rs` | menu "Filtros"; filtro novo = campo em `Filters`, `matches`, `chips` e seção em `menu` |
 | `gui/theme.rs` | cores claro/escuro, fontes do Windows, espaçamento, componentes |
 
@@ -196,13 +200,17 @@ Um erro aqui apaga dados de verdade.
 - Controles personalizados precisam ser acessíveis (botões comuns; `CollapsingHeader` não expõe
   clique à automação).
 - Segue o tema claro/escuro do sistema. Verifique os dois e a janela mínima (760×600).
+- A largura de coluna do `egui_extras` é por posição: o `id_salt` é a lista de colunas visíveis. Coluna nova
+  = variante em `Col` e um braço no corpo da tabela. A ordem é gravada como texto (`settings.columns`):
+  um enum faria uma chave desconhecida invalidar o `config.json` inteiro.
 - Ao abrir o painel de detalhes a tabela troca de colunas e de `id_salt`; por isso o clique
   direito não seleciona a linha (o menu fecharia).
 - O log é o único lugar com o resultado das ações: fica no rodapé e abre sozinho em falha.
 
 ## Testar a janela
 
-- Use o build de depuração. Navegação por UI Automation (nomes dos botões) e captura com
+- Use o build de depuração. Com o app instalado aberto, a segunda abertura só o mostra: passe `--retomar` (só sem `retomar.txt` na pasta de dados, que ele consome).
+- Navegação por UI Automation (nomes dos botões) e captura com
   `PrintWindow`; mensagens de janela postadas não chegam ao app. Para clique direito, um
   `raw_input_hook` temporário injeta o evento (remova antes de commitar).
 - A janela de teste pode receber teclas de quem está usando a máquina: envie-a para o fundo sem
@@ -226,6 +234,9 @@ de programas reais (só chaves e variáveis de teste); remoção sem backup pela
 núcleo, em pasta temporária).
 Também: criar a tarefa de início pelo app instalado (só o comando foi testado, com outro nome), o início no
 logon, clique e menu do ícone da bandeja (inclusive "Sair") e o seletor da pasta de quarentena.
+Lista: arrastar coluna e redimensionar foram testados com eventos injetados, não com o mouse; a dica da barra
+lateral, o uso por teclado dos títulos a linha de inserção durante o arraste, o duplo clique na divisória e a
+coluna "Último uso" reordenada não foram testados.
 Não diga que funcionam sem testar.
 
 ## Pendências conhecidas

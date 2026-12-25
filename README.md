@@ -9,7 +9,7 @@
 ![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4)
 ![Rust](https://img.shields.io/badge/Rust-2024-000000?logo=rust)
 ![MIT license](https://img.shields.io/badge/license-MIT-green)
-![Version 0.2.0](https://img.shields.io/badge/version-0.2.0-blue)
+![Version 0.2.1](https://img.shields.io/badge/version-0.2.1-blue)
 
 [Download](#download) · [Features](#features) · [Safety](#safety) · [AI agents](#ai-agents-mcp) · [Limitations](#limitations)
 

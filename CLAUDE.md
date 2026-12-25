@@ -52,7 +52,7 @@ Não remova nem mude o comportamento destes sem decisão explícita.
 
 ## Implementado
 
-Até 2026-12-25 (versão 0.2.0). O detalhe de cada item está no `git log`.
+Até 2026-12-25 (versão 0.2.1). O detalhe de cada item está no `git log`.
 
 | Área | O que existe | Commits |
 |---|---|---|

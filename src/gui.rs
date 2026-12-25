@@ -18,6 +18,9 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::SystemTime;
 
+/// Largura da barra lateral de categorias.
+const SIDEBAR: f32 = 68.0;
+
 type Update = Box<dyn FnOnce(&mut Gui, &egui::Context) + Send>;
 
 #[derive(PartialEq, Clone, Copy)]
@@ -879,6 +882,13 @@ impl eframe::App for Gui {
         });
         let bottom = theme::page(ui, egui::Margin::symmetric(theme::EDGE, theme::ITEM));
         egui::Panel::bottom("registro").frame(bottom).show(ui, |ui| self.status_bar(ui));
+        if self.tab.is_category() {
+            let side = theme::page(ui, egui::Margin::symmetric(theme::ITEM, theme::BLOCK));
+            let panel = egui::Panel::left("categorias").resizable(false).exact_size(SIDEBAR);
+            panel.frame(side).show(ui, |ui| {
+                ui.add_enabled_ui(self.confirm.is_none(), |ui| self.categories(ui));
+            });
+        }
 
         let center = theme::page(ui, egui::Margin::symmetric(theme::EDGE, theme::BLOCK));
         egui::CentralPanel::default().frame(center).show(ui, |ui| {
@@ -975,7 +985,30 @@ impl Gui {
         }
     }
 
-    /// Abas principais e, dentro de "App", as categorias.
+    /// Barra lateral de "App": um botão grande por categoria.
+    fn categories(&mut self, ui: &mut egui::Ui) {
+        for (tab, glyph, name, hint) in [
+            (Tab::Apps, theme::APPS, "Normais", "Programas instalados no Windows"),
+            (Tab::Store, theme::STORE, "Microsoft Store", "Apps da Microsoft Store"),
+            (Tab::Features, theme::FEATURES, "Recursos do Windows", "Ativar ou desativar recursos opcionais"),
+        ] {
+            let selected = self.tab == tab;
+            let button = egui::Button::selectable(selected, theme::icon(glyph, 24.0))
+                .frame_when_inactive(selected)
+                .min_size(egui::Vec2::splat(SIDEBAR - 2.0 * f32::from(theme::ITEM)));
+            let response = ui.add(button);
+            // Sem isto o leitor de tela só receberia o glifo.
+            let enabled = ui.is_enabled();
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(egui::Role::Button, enabled, selected, name)
+            });
+            if response.on_hover_text(format!("{name}\n{hint}")).clicked() {
+                self.switch_tab(tab);
+            }
+        }
+    }
+
+    /// Abas principais.
     fn navigation(&mut self, ui: &mut egui::Ui) {
         ui.add_space(6.0);
         ui.horizontal(|ui| {
@@ -1010,20 +1043,6 @@ impl Gui {
                 }
             });
         });
-        if self.tab.is_category() {
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("App ›").weak());
-                for (tab, name) in
-                    [(Tab::Apps, "Normais"), (Tab::Store, "Microsoft Store"), (Tab::Features, "Recursos do Windows")]
-                {
-                    let selected = self.tab == tab;
-                    let button = egui::Button::selectable(selected, name).frame_when_inactive(selected);
-                    if ui.add(button).clicked() {
-                        self.switch_tab(tab);
-                    }
-                }
-            });
-        }
         if !sys::is_admin() {
             ui.colored_label(ui.visuals().warn_fg_color, "Sem privilégios de administrador: várias operações vão falhar.");
         }

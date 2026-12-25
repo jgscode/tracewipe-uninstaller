@@ -40,8 +40,8 @@ Não remova nem mude o comportamento destes sem decisão explícita.
   só lista: não marca nem sugere desinstalar.
 - Monitor: "Instalação Monitorada" no menu de contexto do Explorer, com ícone, e escolha do
   arquivo instalador pela própria aba.
-- Abas App, Resíduos, Backups e Monitor; dentro de App, as sub-abas Normais, Microsoft Store e
-  Recursos do Windows.
+- Abas App, Resíduos, Backups e Monitor; dentro de App, uma barra lateral com botões grandes de ícone e
+  dica: Normais, Microsoft Store e Recursos do Windows.
 - Página de Configurações: caminho da quarentena, iniciar com o Windows, iniciar minimizado, fechar para
   a bandeja, minimizar para a bandeja, backup padrão e tema. Sem opção de desligar confirmações.
 - Toda ação destrutiva pede confirmação: **Sim (Enter) / Não (Esc)**.

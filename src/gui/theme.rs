@@ -11,6 +11,9 @@ pub const SEARCH: &str = "\u{E721}";
 pub const PACKAGE: &str = "\u{E7B8}";
 pub const CLEAN: &str = "\u{E74D}";
 pub const HISTORY: &str = "\u{E81C}";
+pub const APPS: &str = "\u{E71D}";
+pub const STORE: &str = "\u{E719}";
+pub const FEATURES: &str = "\u{EA86}";
 
 /// Cores que o egui não nomeia. `accent` e `danger` recebem texto branco.
 pub struct Palette {

@@ -128,6 +128,32 @@ pub fn is_fixed_ntfs(path: &Path) -> bool {
     }
 }
 
+/// Letra da unidade de um caminho local; rede (UNC) e caminho relativo não têm.
+pub fn drive_letter(path: &Path) -> Option<char> {
+    use std::path::{Component, Prefix};
+    let Some(Component::Prefix(prefix)) = path.components().next() else { return None };
+    match prefix.kind() {
+        Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => Some(char::from(letter.to_ascii_uppercase())),
+        _ => None,
+    }
+}
+
+/// "Jogos (D:)". Sem rótulo, ou com a unidade fora do ar, usa o nome que o Explorer mostra.
+pub fn drive_name(letter: char) -> String {
+    use windows_sys::Win32::Storage::FileSystem::GetVolumeInformationW;
+    let root = wide(format!("{letter}:\\"));
+    let mut label = [0u16; 261];
+    let null = std::ptr::null_mut();
+    let size = label.len() as u32;
+    let ok = unsafe {
+        GetVolumeInformationW(root.as_ptr(), label.as_mut_ptr(), size, null, null, null, std::ptr::null_mut(), 0)
+    };
+    let label = String::from_utf16_lossy(&label);
+    let label = label.trim_end_matches('\0');
+    let label = if ok == 0 || label.is_empty() { "Disco Local" } else { label };
+    format!("{label} ({letter}:)")
+}
+
 const STARTUP_TASK: &str = "TraceWipeIniciar";
 
 /// Estado real da tarefa que abre o app no logon.

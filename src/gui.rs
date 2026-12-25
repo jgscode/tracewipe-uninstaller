@@ -14,7 +14,7 @@ use tracewipe::remove::{self, Backup, Target};
 use tracewipe::scan::{self, Residue, Risk};
 use tracewipe::settings::{Settings, Theme};
 use tracewipe::{media, monitor, protect, sys, uninstall, usage};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::SystemTime;
@@ -275,6 +275,8 @@ pub struct Gui {
     field: Field,
     about: bool,
     filters: filters::Filters,
+    /// Unidades com programas instalados, com o nome de cada uma.
+    drives: Vec<(char, String)>,
     /// `None` enquanto os registros de uso são lidos.
     usage: Option<Usage>,
     icons: HashMap<String, egui::TextureHandle>,
@@ -327,6 +329,7 @@ impl Gui {
             field: Field::All,
             about: false,
             filters: filters::Filters::default(),
+            drives: Vec::new(),
             usage: None,
             icons: HashMap::new(),
             sizes: HashMap::new(),
@@ -539,9 +542,13 @@ impl Gui {
     fn reload(&mut self, ctx: &egui::Context) {
         self.work(ctx, "Listando programas…", || {
             let (apps, warning) = inventory::all_apps();
+            let letters: BTreeSet<char> =
+                apps.iter().filter_map(|a| a.location.as_deref().and_then(sys::drive_letter)).collect();
+            let drives = letters.into_iter().map(|d| (d, sys::drive_name(d))).collect();
             Box::new(move |gui, ctx| {
                 let gui_ctx = ctx.clone();
                 gui.apps = apps;
+                gui.drives = drives;
                 gui.log.extend(warning);
                 gui.start_media(&gui_ctx);
                 if let Some(id) = gui.resume.take() {

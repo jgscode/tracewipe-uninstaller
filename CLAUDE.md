@@ -37,7 +37,7 @@ Não remova nem mude o comportamento destes sem decisão explícita.
   instalação, com busca por campo.
 - Prévia de resíduos antes de desinstalar, sem remover nada.
 - Filtros da lista num único menu "Filtros", à direita da busca; o primeiro é "Último uso". Filtro
-  só lista: não marca nem sugere desinstalar.
+  só lista: não marca nem sugere desinstalar. Depois dele, "Unidades" ("Rótulo (Z:)", uma ou mais).
 - Monitor: "Instalação Monitorada" no menu de contexto do Explorer, com ícone, e escolha do
   arquivo instalador pela própria aba.
 - Abas App, Resíduos, Backups e Monitor; dentro de App, uma barra lateral com botões grandes de ícone e
@@ -77,13 +77,14 @@ Até 2026-12-25 (versão 0.2.0). O detalhe de cada item está no `git log`.
 | Sobre | versão, autor, licença, repositório e pasta de dados (vêm do `Cargo.toml`) | 0.1.0 |
 | Instalador | Inno Setup; mantém os backups ao desinstalar; o app não desinstala a si mesmo | 0.1.0 |
 | Lista | barra lateral de categorias; coluna "Local"; título inteiro clicável; arrastar colunas, com a ordem gravada | 2026-12-25 |
+| Filtro "Unidades" | lista as unidades com programas instalados; marcar uma ou mais | 2026-12-25 |
 
 ## Comandos
 
 ```
 cargo build                    # depuração: não pede administrador
 cargo build --release          # tracewipe.exe (pede administrador) e tracewipe-mcp.exe
-cargo test                     # em 2026-12-25: 40 na biblioteca + 7 na janela
+cargo test                     # em 2026-12-25: 40 na biblioteca + 8 na janela
 cargo clippy --all-targets     # precisa ficar sem avisos
 .\installer\build.ps1          # instalador em target\installer (exige Inno Setup 6)
 ```

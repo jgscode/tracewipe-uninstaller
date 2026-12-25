@@ -11,7 +11,7 @@ use tracewipe::features::{Feature, State};
 use tracewipe::inventory::{App, Field, Source};
 use tracewipe::remove::{self, Backup, Target};
 use tracewipe::scan::{Residue, Risk};
-use tracewipe::{monitor, shell};
+use tracewipe::{monitor, shell, sys};
 use std::path::PathBuf;
 use std::time::SystemTime;
 use std::collections::HashMap;
@@ -98,7 +98,7 @@ impl Gui {
         let ctx = ui.ctx().clone();
         ui.horizontal(|ui| {
             search_box(ui, &mut self.filter, "Procurar um programa");
-            self.filters.menu(ui, self.usage.as_ref().and_then(|u| u.since));
+            self.filters.menu(ui, self.usage.as_ref().and_then(|u| u.since), &self.drives);
             let by = ui.label(RichText::new("Buscar por").weak());
             egui::ComboBox::from_id_salt("campo")
                 .selected_text(self.field.label())
@@ -272,7 +272,10 @@ impl Gui {
             .apps
             .iter()
             .filter(|a| (a.source == Source::Store) == store && a.matches(self.field, &self.filter))
-            .filter(|a| self.filters.matches(self.last_used(a), now))
+            .filter(|a| {
+                let drive = a.location.as_deref().and_then(sys::drive_letter);
+                self.filters.matches(self.last_used(a), drive, now)
+            })
             .collect();
         if shown.is_empty() {
             if self.apps.is_empty() && self.busy.is_some() {
